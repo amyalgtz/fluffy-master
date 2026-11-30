@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-11-30 12:00';
+window.FM_VERSION = '2026-11-30 12:40';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -13593,12 +13593,10 @@ const PV = {
 for (const [view, title] of [['ventas', 'Ventas'], ['resumen', 'Resumen de ventas']]) {
   const V = Views[view], H = V.html, M = V.mount;
   V.html = function () {
-    if (Mode.reception && view === 'ventas') { S.salesMode[view] = 'serv'; return H.apply(this, arguments); }
     if (S.salesMode[view] === 'prod') return `<div class="head"><div><h1>${title}</h1><p>Ventas de productos · Público, estudiantes y lashistas (insumos)</p></div></div>${PV.toggle(view)}${ProdSales.html()}`;
     const h = H.apply(this, arguments), k = h.indexOf('<div class="filters'); return k < 0 ? h : h.slice(0, k) + PV.toggle(view) + h.slice(k);
   };
   V.mount = function (root) {
-    if (Mode.reception && view === 'ventas') { M.apply(this, arguments); return; }
     if (S.salesMode[view] === 'prod') ProdSales.mount(root); else M.apply(this, arguments);
     PV.bind(root, view);
   };
@@ -13618,6 +13616,26 @@ for (const [view, title] of [['ventas', 'Ventas'], ['resumen', 'Resumen de venta
   if (!RECEP_MENU.some(x => x[0] === 'ventas')) RECEP_MENU.splice(Math.max(0, RECEP_MENU.findIndex(x => x[0] === 'dia')) + 1, 0, ['ventas', 'Ventas', 'rep']);
   if (typeof SB !== 'undefined') SB.RECEP.forEach(g => { drop(g.ids, 'resumen'); if (g.id === 'rep' && !g.ids.includes('ventas')) g.ids.unshift('ventas'); });
   if (typeof UI2 !== 'undefined' && UI2.GROUPS && UI2.GROUPS.recep) UI2.GROUPS.recep.forEach(g => { drop(g[1], 'resumen'); if (g[0] === 'Operación' && !g[1].includes('ventas')) g[1].unshift('ventas'); });
+  /* «Ventas · Productos» para Recepción: periodo, tipo de cliente, unidades por producto y el detalle de cada venta.
+     Sin los totales de dinero (tarjetas), sin el análisis del periodo, sin la columna «Total» por producto y sin exportar. */
+  const PH = ProdSales.html; ProdSales.html = function () {
+    const h = PH.apply(this, arguments); if (!Mode.reception) return h;
+    try {
+      const t = document.createElement('template'); t.innerHTML = h;
+      $$('.kpis', t.content).forEach(x => x.remove());
+      $$('[data-pvdl]', t.content).forEach(x => x.remove());
+      $$('section.panel', t.content).forEach(sec => { const k = ((sec.querySelector('h2') || {}).textContent || '').trim(); if (k !== 'Por producto' && k !== 'Detalle') sec.remove(); });
+      $$('section.panel', t.content).forEach(sec => {
+        if (((sec.querySelector('h2') || {}).textContent || '').trim() !== 'Por producto') return;
+        const hint = $('.hint', sec); if (hint) hint.textContent = 'Unidades vendidas de cada producto, por tipo de cliente.';
+        const tb = $('table', sec); if (!tb) return; const ths = $$('thead th', tb), i = ths.findIndex(x => x.textContent.trim() === 'Total'); if (i < 0) return;
+        $$('tr', tb).forEach(tr => { const c = tr.children[i]; if (c) c.remove(); });
+      });
+      const info = `<p class="hint" style="margin:0 0 14px">${intf(this._by.length)} productos · ${intf(r2((this._rows || []).reduce((a, x) => a + x.qty, 0)))} unidades · ${esc(this._label)}</p>`, first = t.content.querySelector('section.panel');
+      if (first) first.insertAdjacentHTML('beforebegin', info);
+      return t.innerHTML;
+    } catch (e) { return h; }
+  };
   const HID = ['% comisión guardado', 'Comisión lashista', 'Pago a lashista', 'Ingreso Fluffy'];
   const SD = saleDetail; saleDetail = function (s) {
     SD.apply(this, arguments); if (!Mode.reception) return;
