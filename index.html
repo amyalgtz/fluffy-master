@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-11-28 10:30';
+window.FM_VERSION = '2026-11-30 12:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -1865,8 +1865,8 @@ function ventasFiltered() {
 Views.ventas = {
   html() {
     const f = S.ventas, list = ventasFiltered(), t = Logic.totals(list), per = 50, pages = Math.max(1, Math.ceil(list.length / per));
-    f.page = Math.min(f.page, pages - 1); const rows = list.slice(f.page * per, f.page * per + per);
-    return `<div class="head"><div><h1>Ventas</h1><p>${intf(list.length)} registros · ${money(t.ventas)} en ventas · ${money(t.tips)} en tips</p></div>
+    f.page = Math.min(f.page, pages - 1); const rows = list.slice(f.page * per, f.page * per + per); const rec = typeof Mode !== 'undefined' && Mode.reception;
+    return `<div class="head"><div><h1>Ventas</h1><p>${intf(list.length)} registros${rec ? '' : ` · ${money(t.ventas)} en ventas · ${money(t.tips)} en tips`}</p></div>
       <div class="chips"><button class="btn primary" data-go="nueva">${ic('plus')}Nueva venta</button></div></div>
       <div class="filters no-print">
         <label class="field" style="max-width:none;flex:2 1 220px">Buscar<input type="search" data-f="q" value="${esc(f.q)}" placeholder="Cliente, servicio, lashista…"></label>
@@ -1876,11 +1876,11 @@ Views.ventas = {
         <label class="field">Servicio<select data-f="service">${serviceOptions(f.service, 1, 1)}</select></label>
         <label class="field">Origen<select data-f="source"><option value="">Todo</option><option value="excel" ${f.source === 'excel' ? 'selected' : ''}>Histórico Excel</option><option value="app" ${f.source === 'app' ? 'selected' : ''}>Registradas en la app</option></select></label>
       </div>
-      ${table([{ label: 'Fecha' }, { label: 'Lashista' }, { label: 'Servicio' }, { label: 'Cliente' }, { label: 'Precio', r: 1 }, { label: 'Desc.', r: 1 }, { label: 'Tip', r: 1 }, { label: 'Comisión', r: 1 }, { label: '', html: 1 }],
-        rows.map(s => [Dates.fmt(s.day), s.artistName, s.service + (s.tarifa === 'Master' ? ' · Master' : ''), client(s), money(s.price, 1), s.discount ? money(s.discount, 1) : '—', money(s.tip, 1), money(s.commission, 1),
-          s.source === 'app' ? '<span class="tag app">App</span>' : (s.manual ? '<span class="tag warn">Comisión manual</span>' : '')]),
+      ${table([{ label: 'Fecha' }, { label: 'Lashista' }, { label: 'Servicio' }, { label: 'Cliente' }, { label: 'Precio', r: 1 }, { label: 'Desc.', r: 1 }, { label: 'Tip', r: 1 }, rec ? { label: 'Pago' } : { label: 'Comisión', r: 1 }, { label: '', html: 1 }],
+        rows.map(s => [Dates.fmt(s.day), s.artistName, s.service + (s.tarifa === 'Master' ? ' · Master' : ''), client(s), money(s.price, 1), s.discount ? money(s.discount, 1) : '—', money(s.tip, 1), rec ? ((typeof payText === 'function' ? payText(s) : s.method) || '—') : money(s.commission, 1),
+          s.source === 'app' ? '<span class="tag app">App</span>' : (s.manual && !rec ? '<span class="tag warn">Comisión manual</span>' : '')]),
         null, { click: 1, emptyTitle: 'No hay ventas con estos filtros', empty: 'Prueba quitar algún filtro o cambia las fechas.' })}
-      <div class="pager"><span>Página ${f.page + 1} de ${pages}</span><div class="chips"><button class="btn sm" data-p="-1" ${f.page === 0 ? 'disabled' : ''}>Anterior</button><button class="btn sm" data-p="1" ${f.page >= pages - 1 ? 'disabled' : ''}>Siguiente</button>${exportButtons('ventas')}</div></div>`;
+      <div class="pager"><span>Página ${f.page + 1} de ${pages}</span><div class="chips"><button class="btn sm" data-p="-1" ${f.page === 0 ? 'disabled' : ''}>Anterior</button><button class="btn sm" data-p="1" ${f.page >= pages - 1 ? 'disabled' : ''}>Siguiente</button>${rec ? '' : exportButtons('ventas')}</div></div>`;
   },
   mount(root) {
     const f = S.ventas, list = ventasFiltered(), rows = list.slice(f.page * 50, f.page * 50 + 50);
@@ -1891,7 +1891,7 @@ Views.ventas = {
     });
     $$('[data-p]', root).forEach(b => b.onclick = () => { f.page += +b.dataset.p; UI.render(); });
     $$('[data-row]', root).forEach(tr => tr.onclick = () => saleDetail(rows[+tr.dataset.row]));
-    bindExport(root, () => salesRows(list), 'Ventas');
+    if (!(typeof Mode !== 'undefined' && Mode.reception)) bindExport(root, () => salesRows(list), 'Ventas');
   },
 };
 function salesRows(list) {
@@ -4689,7 +4689,7 @@ const SaleImport = {
 
 const _vHtml = Views.ventas.html, _vMount = Views.ventas.mount;
 Views.ventas.html = function () {
-  return _vHtml.call(this).replace('<div class="chips"><button class="btn primary" data-go="nueva">', `<div class="chips"><button class="btn" data-simport ${Store.writable() && !Mode.reception ? '' : 'disabled'}>${ic('dl')}Subir Excel</button><button class="btn primary" data-go="nueva">`);
+  return _vHtml.call(this).replace('<div class="chips"><button class="btn primary" data-go="nueva">', `<div class="chips">${Mode.reception ? '' : `<button class="btn" data-simport ${Store.writable() ? '' : 'disabled'}>${ic('dl')}Subir Excel</button>`}<button class="btn primary" data-go="nueva">`);
 };
 Views.ventas.mount = function (root) { _vMount.call(this, root); const b = $('[data-simport]', root); if (b) b.onclick = () => SaleImport.open(); };
 
@@ -4958,7 +4958,8 @@ const _rnRes = UI.renderNav;
 UI.renderNav = function () {
   _rnRes();
   if (!Mode.reception) return;
-  const d = $('#side .nav [data-go=dia]'); if (d) d.insertAdjacentHTML('afterend', `<a class="${UI.route === 'resumen' ? 'on' : ''}" data-go="resumen">${ic('rep')}Resumen de ventas</a>`);
+  /* Recepción ya no ve «Resumen de ventas» (datos solo de administración); ve «Ventas» (ver el bloque VENTAS PARA RECEPCIÓN) */
+  const d = $('#side .nav [data-go=dia]'); if (d && !$('#side .nav [data-go=ventas]')) d.insertAdjacentHTML('afterend', `<a class="${UI.route === 'ventas' ? 'on' : ''}" data-go="ventas">${ic('rep')}Ventas</a>`);
 };
 
 /* Panel de hoy: venta de producto y pago de lashista. */
@@ -4991,6 +4992,7 @@ Views.dia.mount = function (root) {
   const on = (k, fn) => { const b = $(k, root); if (b) b.onclick = fn; };
   on('[data-dpsale]', () => moveModal('Venta en salón')); on('[data-dppay]', () => notePaymentForm());
   on('[data-dres]', () => { S.res.kind = 'dia'; S.res.day = S.dia.day; UI.go('resumen'); });
+  if (Mode.reception) { const rb = $('[data-dres]', root); if (rb) rb.remove(); }
 };
 
 /* Notas: registrar pago desde el detalle (administración). */
@@ -13591,15 +13593,38 @@ const PV = {
 for (const [view, title] of [['ventas', 'Ventas'], ['resumen', 'Resumen de ventas']]) {
   const V = Views[view], H = V.html, M = V.mount;
   V.html = function () {
+    if (Mode.reception && view === 'ventas') { S.salesMode[view] = 'serv'; return H.apply(this, arguments); }
     if (S.salesMode[view] === 'prod') return `<div class="head"><div><h1>${title}</h1><p>Ventas de productos · Público, estudiantes y lashistas (insumos)</p></div></div>${PV.toggle(view)}${ProdSales.html()}`;
     const h = H.apply(this, arguments), k = h.indexOf('<div class="filters'); return k < 0 ? h : h.slice(0, k) + PV.toggle(view) + h.slice(k);
   };
   V.mount = function (root) {
+    if (Mode.reception && view === 'ventas') { M.apply(this, arguments); return; }
     if (S.salesMode[view] === 'prod') ProdSales.mount(root); else M.apply(this, arguments);
     PV.bind(root, view);
   };
 }
 /* @@PV-END */
+/* =========================================================
+   VENTAS PARA RECEPCIÓN
+   · Recepción ya NO tiene «Resumen de ventas» (totales y métricas del negocio: solo administración).
+   · Recepción SÍ tiene «Ventas»: busca a la clienta y ve el detalle de cada venta (tip, TXN, método de pago, depósito, complementos).
+   · En Ventas y en el detalle de una venta, Recepción NO ve comisión, % de comisión, pago a la lashista ni ingreso de Fluffy,
+     tampoco totales del periodo ni exportaciones. (Control en pantalla: los datos siguen siendo los mismos para el sistema.)
+   ========================================================= */
+{
+  const drop = (a, id) => { for (let i = a.length - 1; i >= 0; i--) if (a[i] === id) a.splice(i, 1); };
+  drop(RECEP_ROUTES, 'resumen'); if (!RECEP_ROUTES.includes('ventas')) RECEP_ROUTES.push('ventas');
+  for (let i = RECEP_MENU.length - 1; i >= 0; i--) if (RECEP_MENU[i][0] === 'resumen') RECEP_MENU.splice(i, 1);
+  if (!RECEP_MENU.some(x => x[0] === 'ventas')) RECEP_MENU.splice(Math.max(0, RECEP_MENU.findIndex(x => x[0] === 'dia')) + 1, 0, ['ventas', 'Ventas', 'rep']);
+  if (typeof SB !== 'undefined') SB.RECEP.forEach(g => { drop(g.ids, 'resumen'); if (g.id === 'rep' && !g.ids.includes('ventas')) g.ids.unshift('ventas'); });
+  if (typeof UI2 !== 'undefined' && UI2.GROUPS && UI2.GROUPS.recep) UI2.GROUPS.recep.forEach(g => { drop(g[1], 'resumen'); if (g[0] === 'Operación' && !g[1].includes('ventas')) g[1].unshift('ventas'); });
+  const HID = ['% comisión guardado', 'Comisión lashista', 'Pago a lashista', 'Ingreso Fluffy'];
+  const SD = saleDetail; saleDetail = function (s) {
+    SD.apply(this, arguments); if (!Mode.reception) return;
+    const m = $('.modal'), dl = m && $('.dl', m); if (!dl) return;
+    $$('dt', dl).forEach(dt => { if (HID.includes(dt.textContent.trim())) { const dd = dt.nextElementSibling; if (dd && dd.tagName === 'DD') dd.remove(); dt.remove(); } });
+  };
+}
 /* @@UX-BEGIN */
 /* =========================================================
    CAPA DE EXPERIENCIA (UX) — menos botones, menos ruido, mismos datos y mismas acciones
