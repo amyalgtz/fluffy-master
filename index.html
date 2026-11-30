@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-11-25 13:30';
+window.FM_VERSION = '2026-11-28 10:30';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -12384,6 +12384,30 @@ Object.assign(GC, {
     const s = (this.appSales || []).find(x => x.id === id);
     if (s && (s.giftCards || []).length) { for (const g of s.giftCards) { try { await GC.rpc('fm_gc_refund', { p_request_id: g.rid, p_note: 'Venta eliminada' }); } catch (e) { throw new Error(`No se pudo devolver el saldo a la Gift Card ${GC.fmt(g.code)}: ${e.message}. La venta no se eliminó.`); } } GC.invalidate(); }
     return D0.apply(this, arguments); };
+}
+/* ---------- nota «Comisión 100%» en el cobro (Fluffy Excellence · Before/After Hours) ----------
+   La lashista que cerró el mes anterior con Fluffy Excellence tiene 100% de comisión en servicios Before Hours y After Hours
+   durante el mes siguiente. Aquí SOLO se avisa en «Resumen de la venta»: no cambia ninguna comisión ni ningún importe. */
+{
+  const BA = /before|after[\s-]*hours?/i;
+  const b100 = (artistId, ym) => {
+    if (typeof Inc === 'undefined' || !artistId || !ym) return null;
+    const hit = Inc.rw(r => r.artistId === artistId && r.type === 'commission100' && r.period === ym)[0];
+    if (hit) return ymLabel((hit.detail && hit.detail.from) || shiftMonth(ym, -1));
+    const pv = shiftMonth(ym, -1);
+    return !Inc.closeOf(pv) && Inc.ended(pv) && Inc.monthEval(artistId, pv).excellenceOk ? ymLabel(pv) : null;
+  };
+  const R100 = Views.nueva.receipt;
+  Views.nueva.receipt = function () {
+    const h = R100.apply(this, arguments);
+    try {
+      const f = this.form || {}, s = (Store.config.services || []).find(x => x.id === f.serviceId), day = Dates.fromISO(f.date);
+      if (typeof h !== 'string' || !s || !day || !BA.test((s.name || '') + ' ' + (s.category || ''))) return h;
+      const from = b100(f.artistId, Dates.ym(day)); if (!from) return h;
+      const a = Store.config.artists.find(x => x.id === f.artistId), note = `<div data-b100 style="margin:0 0 12px;padding:10px 12px;border:1px solid var(--gold);border-radius:12px;background:var(--bg);font-size:13.5px;line-height:1.4"><b>⭐ Comisión al 100%</b><br>${esc(a ? a.name : 'La lashista')} llegó a <b>Fluffy Excellence</b> en ${esc(from)}: este servicio de ${esc(s.name)} lleva el 100% de comisión.</div>`;
+      return h.includes('</h3>') ? h.replace('</h3>', '</h3>' + note) : note + h;
+    } catch (e) { return h; }
+  };
 }
 /* ---------- integración con el menú, las rutas y los permisos (lo estrictamente necesario) ---------- */
 { const i = NAV.findIndex(n => n.id === 'paquetes'); NAV.splice(i < 0 ? NAV.length : i + 1, 0, { id: 'giftcards', label: 'Gift Cards', icon: 'gift' });
