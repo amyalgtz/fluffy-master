@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-11-30 12:40';
+window.FM_VERSION = '2026-12-01 17:30';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -3595,6 +3595,8 @@ Store.deleteSale = async function (id) {
   const s = this.appSales.find(x => x.id === id);
   await _deleteSale(id);
   if (s && s.depositId) await releaseDeposit(s.depositId, 'Se eliminó la venta; el depósito vuelve a estar disponible');
+  /* la venta de «DEPOSITO - NO SHOW» no lleva depositId: el depósito apunta a ella con saleId. Al eliminarla, también se libera. */
+  for (const x of Store.deposits.filter(x => x.saleId === id && x.outcome && x.id !== (s && s.depositId))) await releaseDeposit(x.id, 'Se eliminó la venta; el depósito vuelve a estar disponible');
 };
 
 /* ---------- navigation & shift ---------- */
@@ -4115,9 +4117,14 @@ function apptDetail(a) {
     on('cancel', async () => { if (!await UI.confirm('Cancelar cita', `Se cancelará la cita de ${esc(apptClient(a))}.${d ? ' El depósito queda disponible para otra cita o para devolverlo.' : ''}`, 'Cancelar cita')) return;
       try { await Store.saveAppointment({ status: 'Cancelada', depositId: '' }, a.id); if (d) await Store.saveDeposit({ appointmentId: '', _event: 'La cita se canceló' }, d.id); UI.toast('Cita cancelada'); } catch (e) { UI.toast('No se pudo guardar', true); } });
     on('ns', async () => {
+      /* depósito marcado como no-show cuya venta ya no existe (se eliminó): se libera para poder registrarlo de nuevo */
+      if (d && d.outcome === 'No-show' && d.saleId && Store.writable() && (Store.appSales || []).length && ![...(Store.appSales || []), ...(Store.sales || [])].some(x => x.id === d.saleId)) {
+        try { await Store.saveDeposit({ outcome: '', saleId: '', _event: 'Su venta de no-show ya no existe; el depósito volvió a estar disponible' }, d.id); } catch (e) { UI.toast('No se pudo liberar el depósito', true); return; }
+        UI.close(); noShow(Store.deposits.find(x => x.id === d.id) || d); Store._pendingNoShowAppt = a.id; return; }
       if (d && !d.outcome) { UI.close(); noShow(d); Store._pendingNoShowAppt = a.id; return; }
-      if (!await UI.confirm('No-show', `${esc(apptClient(a))} no llegó y no tiene depósito. Se marcará como no-show.`, 'Marcar no-show')) return;
-      try { await Store.saveAppointment({ status: 'No-show' }, a.id); UI.toast('Marcada como no-show'); } catch (e) { UI.toast('No se pudo guardar', true); } });
+      const dUsed = d && d.outcome ? (d.outcome === 'Aplicado' ? 'aplicado a una venta' : d.outcome === 'Devuelto' ? 'devuelto a la clienta' : 'ya registrado como venta de no-show') : '';
+      if (!await UI.confirm('No-show', d ? `${esc(apptClient(a))} tiene un depósito de ${money(d.amount, 1)}, pero ya figura como <b>${dUsed}</b>, así que no se vuelve a cobrar. Solo se marcará la cita como no-show. Si sí vino, cancela y usa «Ya se cobró».` : `${esc(apptClient(a))} no llegó y no tiene depósito. Se marcará como no-show.`, 'Marcar no-show')) return;
+      try { await Store.saveAppointment(d && d.outcome === 'No-show' && d.saleId ? { status: 'No-show', saleId: d.saleId } : { status: 'No-show' }, a.id); UI.toast('Marcada como no-show'); } catch (e) { UI.toast('No se pudo guardar', true); } });
     on('reopen', async () => { try { await Store.saveAppointment({ status: 'Agendada' }, a.id); UI.close(); UI.toast('Cita reabierta'); } catch (e) { UI.toast('No se pudo guardar', true); } });
   });
 }
@@ -10910,20 +10917,26 @@ const IN3 = {
     let cur = open.find(x => x.id === preId) || (open.length === 1 ? open[0] : null);
     const body = n => !n ? '<p class="mutedc">Elige la nota.</p>' : `<div class="tablewrap" style="max-height:30vh;overflow:auto"><table><thead><tr><th>Artículo</th><th class="r">Cant.</th><th class="r">Precio</th><th class="r">Monto</th></tr></thead><tbody>${n.items.map(i => `<tr><td>${esc(i.desc)}</td><td class="r">${intf(num(i.qty))}</td><td class="r">${money(i.unit, 1)}${i.catalog != null && Math.abs(num(i.catalog) - num(i.unit)) > 0.004 ? `<br><small class="mutedc">catálogo ${money(i.catalog, 1)}</small>` : ''}</td><td class="r">${money(i.amount, 1)}</td></tr>`).join('')}</tbody></table></div>
       <div class="rline"><span>Subtotal</span><span>${money(n.subtotal, 1)}</span></div>${n.discountTotal ? `<div class="rline"><span>Descuentos</span><span>− ${money(n.discountTotal, 1)}</span></div>` : ''}<div class="rline"><span>Tax</span><span>${money(n.tax, 1)}</span></div><div class="rline"><span>Total de la nota</span><span>${money(n.total, 1)}</span></div>${n.paid ? `<div class="rline"><span>Ya pagado antes</span><span>− ${money(n.paid, 1)}</span></div>` : ''}<div class="rline total big"><span>Por cobrar</span><span>${money(n.pending, 1)}</span></div>`;
-    DP.layer(`<h3>Confirmar pago de nota</h3><p style="color:var(--muted);margin:0 0 10px">El pago es siempre por el importe completo. Al confirmar, la nota queda <b>Pagada</b> y el ingreso se registra en <b>Productos</b>.</p>
+    DP.layer(`<h3>Confirmar pago de nota</h3><p style="color:var(--muted);margin:0 0 10px">Al confirmar, la nota queda <b>Pagada</b> y el ingreso se registra en <b>Productos</b>. Si la lashista paga poco a poco, marca <b>Es un abono</b>.</p>
       ${open.length > 1 || !cur ? `<label class="field">Nota<select data-pn><option value="">Elige la nota</option>${open.map(x => `<option value="${x.id}" ${cur && cur.id === x.id ? 'selected' : ''}>${esc(x.artistName)} · Nota #${esc(x.invoice)} · ${money(x.pending, 1)}</option>`).join('')}</select></label>` : `<p><b>${esc(cur.artistName)}</b> · Nota #${esc(cur.invoice)} · enviada ${esc(IN3.fday(IN3.sentAt(cur)))}</p>`}
       <div data-pbody>${body(cur)}</div>
       <div class="formgrid" style="margin-top:10px"><label class="field">Método de pago<select data-pm><option value="">Elige método</option>${methods.map(m => `<option>${esc(m)}</option>`).join('')}</select></label><label class="field">Fecha del pago<input type="date" data-pd value="${today}" max="${today}"></label><label class="field full">TXN (opcional)<input data-pt autocomplete="off" placeholder="Número de transacción"></label></div>
+      <div data-abwrap style="margin-top:6px"><label style="font-size:13px;color:var(--muted);display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" data-ab> Es un abono (pago parcial)</label><span data-abbox style="display:none;margin-left:10px"><input data-aba type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="Monto" style="width:110px;padding:5px 8px;font-size:16px"></span></div>
       <p class="err" data-perr style="color:var(--bad);font-size:13px;font-weight:600;min-height:18px"></p><div class="acts"><button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="ok">Confirmar pago completo</button></div>`, (m, close) => {
-      const sync = () => { $('[data-pbody]', m).innerHTML = body(cur); $('[data-x=ok]', m).textContent = cur ? `Confirmar pago completo · ${money(cur.pending, 1)}` : 'Confirmar pago completo'; };
+      const abOn = () => $('[data-ab]', m).checked, abAmt = () => r2(num($('[data-aba]', m).value));
+      const sync = () => { $('[data-pbody]', m).innerHTML = body(cur); $('[data-abbox]', m).style.display = abOn() ? 'inline' : 'none'; const a = abAmt(); $('[data-x=ok]', m).textContent = !cur ? 'Confirmar pago completo' : abOn() ? (a > 0 && a < cur.pending - 0.005 ? `Registrar abono · ${money(a, 1)}` : 'Registrar abono') : `Confirmar pago completo · ${money(cur.pending, 1)}`; };
+      $('[data-ab]', m).onchange = () => { if (abOn()) $('[data-aba]', m).focus(); sync(); }; $('[data-aba]', m).oninput = sync;
       const sel = $('[data-pn]', m); if (sel) sel.onchange = () => { cur = open.find(x => x.id === sel.value) || null; sync(); }; sync();
       $('[data-x=no]', m).onclick = close;
       $('[data-x=ok]', m).onclick = async () => {
         const err = $('[data-perr]', m), b = $('[data-x=ok]', m), method = $('[data-pm]', m).value, date = $('[data-pd]', m).value;
         if (!cur) { err.textContent = 'Elige la nota.'; return; } if (!method) { err.textContent = 'Elige el método de pago.'; return; } if (!Dates.fromISO(date)) { err.textContent = 'Escribe la fecha del pago.'; return; }
         const fresh = Store.notes.find(x => x.id === cur.id); if (!fresh || !(fresh.pending > 0.005)) { err.textContent = 'Esta nota ya está pagada.'; return; }
+        const ab = abOn(), amt = ab ? abAmt() : fresh.pending;
+        if (ab && !(amt > 0)) { err.textContent = 'Escribe el monto del abono.'; return; }
+        if (amt > fresh.pending + 0.005) { err.textContent = `El abono no puede ser mayor a lo que falta (${money(fresh.pending, 1)}).`; return; }
         b.disabled = true; b.textContent = 'Guardando…';
-        try { await Store.saveNotePayment({ noteId: fresh.id, invoice: fresh.invoice, artistId: fresh.artistId, artistName: fresh.artistName, amount: fresh.pending, date, method, txn: $('[data-pt]', m).value.trim() }); close(); UI.toast(`Nota #${fresh.invoice} pagada · ${money(fresh.pending, 1)} en Productos`); UI.render(); }
+        try { await Store.saveNotePayment({ noteId: fresh.id, invoice: fresh.invoice, artistId: fresh.artistId, artistName: fresh.artistName, amount: amt, date, method, txn: $('[data-pt]', m).value.trim() }); close(); const left = r2(fresh.pending - amt); UI.toast(left > 0.005 ? `Abono de ${money(amt, 1)} registrado · Nota #${fresh.invoice}, falta ${money(left, 1)}` : `Nota #${fresh.invoice} pagada · ${money(amt, 1)} en Productos`); UI.render(); }
         catch (e) { b.disabled = false; sync(); err.textContent = 'No se pudo guardar: ' + (e.message || e.code); }
       };
     }, 640);
@@ -10933,7 +10946,7 @@ const IN3 = {
     const open = IN3.open(), tot = r2(open.reduce((t, n) => t + n.pending, 0)), done = Store.notes.filter(n => n.source === 'app' && n.status === 'Pagada').sort((a, b) => String(b.paidAt || b.updatedAt || '').localeCompare(String(a.paidAt || a.updatedAt || ''))).slice(0, 8);
     return `<div class="head"><div><h1>Cobrar</h1><p>Notas de insumos enviadas por administración, pendientes de pago.</p></div></div>${cobroTabs()}
       <section class="panel"><h2>Pendientes de pago · ${intf(open.length)}${open.length ? ` <span class="mutedc" style="font-weight:500">· ${money(tot, 1)}</span>` : ''}</h2>
-      ${open.length ? `<div class="tablewrap"><table><thead><tr><th>Lashista</th><th>Nota</th><th>Fecha de envío</th><th class="r">Importe total</th><th>Estado</th><th></th></tr></thead><tbody>${open.map(n => `<tr class="click" data-lpn="${n.id}"><td><b>${esc(n.artistName)}</b></td><td>#${esc(n.invoice)}</td><td>${esc(IN3.fday(IN3.sentAt(n)))}</td><td class="r"><b>${money(n.total, 1)}</b>${n.paid ? `<br><small class="mutedc">debe ${money(n.pending, 1)}</small>` : ''}</td><td><span class="tag warn">Pendiente de pago</span></td><td class="r"><button class="btn sm primary" data-lpn="${n.id}">Cobrar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="tablewrap"><div class="empty"><b>No hay notas pendientes de pago</b>Las notas aparecen aquí cuando administración las envía.</div></div>'}</section>
+      ${open.length ? `<div class="tablewrap"><table><thead><tr><th>Lashista</th><th>Nota</th><th>Fecha de envío</th><th class="r">Importe total</th><th>Estado</th><th></th></tr></thead><tbody>${open.map(n => `<tr class="click" data-lpn="${n.id}"><td><b>${esc(n.artistName)}</b></td><td>#${esc(n.invoice)}</td><td>${esc(IN3.fday(IN3.sentAt(n)))}</td><td class="r"><b>${money(n.total, 1)}</b>${n.paid ? `<br><small class="mutedc">abonó ${money(n.paid, 1)} · falta ${money(n.pending, 1)}</small>` : ''}</td><td><span class="tag warn">${n.paid ? 'Con abonos' : 'Pendiente de pago'}</span></td><td class="r"><button class="btn sm primary" data-lpn="${n.id}">Cobrar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="tablewrap"><div class="empty"><b>No hay notas pendientes de pago</b>Las notas aparecen aquí cuando administración las envía.</div></div>'}</section>
       ${done.length ? `<section class="panel"><h2>Pagadas recientemente</h2><div class="tablewrap"><table><thead><tr><th>Lashista</th><th>Nota</th><th>Pagada</th><th>Método</th><th class="r">Importe</th></tr></thead><tbody>${done.map(n => { const p = Store.notePayments.filter(x => x.noteId === n.id).slice(-1)[0] || {}; return `<tr class="click" data-lpd="${n.id}"><td>${esc(n.artistName)}</td><td>#${esc(n.invoice)}</td><td>${esc(IN3.fday(p.date || n.paidAt || n.updatedAt))}</td><td>${esc(p.method || n.paidMethod || '—')}</td><td class="r">${money(n.total, 1)}</td></tr>`; }).join('')}</tbody></table></div></section>` : ''}`;
   },
 };
@@ -10959,8 +10972,11 @@ NOTE_DEDUCTS.add('Sin cargo');
     const n = Store.notes.find(x => x.id === data.noteId); if (!n || n.source !== 'app') throw new Error('No encontré la nota.');
     if (n.status !== 'Enviada' && !(n.status === 'Pagada' && n.noPay)) throw new Error('Solo se cobran notas Enviadas y pendientes de pago.');
     if (n.status === 'Enviada' && n.pending <= 0.005) throw new Error('Esta nota ya está pagada.');
-    const amount = n.status === 'Pagada' ? r2(n.total) : r2(n.pending);                /* sin pagos parciales: siempre el saldo completo */
+    /* abonos: se acepta un monto menor al saldo; lo que cubre el saldo completo liquida la nota */
+    let amount = n.status === 'Pagada' ? r2(n.total) : r2(n.pending);
+    if (n.status === 'Enviada' && data.amount != null && data.amount !== '') { const a = r2(num(data.amount)); if (!(a > 0)) throw new Error('El abono debe ser mayor a cero.'); if (a > n.pending + 0.005) throw new Error(`El abono no puede ser mayor a lo que falta (${money(n.pending, 1)}).`); amount = a; }
     await P0.call(this, { ...data, amount, noteNo: n.invoice, category: 'Productos', concept: 'Insumos vendidos a lashistas', origin: 'insumos-lashista' });
+    if (n.status === 'Enviada' && amount < n.pending - 0.005) return;                  /* abono parcial: la nota sigue Enviada hasta cubrir el total */
     const raw = Store.appNotes.find(x => x.id === n.id);
     if (raw) { const { id, source, ...doc } = raw; try { await Store.db.doc('productNotes/' + id).set({ ...doc, status: 'Pagada', paidAt: data.date, paidMethod: data.method, statusHistory: (doc.statusHistory || []).concat([{ status: 'Pagada', at: new Date().toISOString(), by: Mode.who() }]), updatedAt: new Date().toISOString() }); } catch (e) { /* el pago ya quedó; el estado se deriva de los pagos */ } }
   }; }
@@ -10986,6 +11002,7 @@ LashPay.mount = function (root) { $$('[data-ctipo]', root).forEach(b => b.onclic
     const diff = (n.items || []).filter(i => i.catalog != null && Math.abs(num(i.catalog) - num(i.unit)) > 0.004);
     if (diff.length) extra.push(`<p class="formula">Precio modificado en esta nota (el catálogo no cambia): ${diff.map(i => `${esc(i.desc)} · catálogo ${money(i.catalog, 1)} → aplicado ${money(i.unit, 1)}`).join(' · ')}</p>`);
     const pay = Store.notePayments.filter(p => p.noteId === n.id).slice(-1)[0]; if (n.status === 'Pagada' && (pay || n.paidAt)) extra.push(`<p class="formula">Pagada el ${esc(IN3.fday((pay || {}).date || n.paidAt))} · ${esc((pay || {}).method || n.paidMethod || '—')}${(pay || {}).txn ? ' · TXN ' + esc(pay.txn) : ''}</p>`);
+    { const ps = Store.notePayments.filter(p => p.noteId === n.id); if (n.status === 'Pagada' && ps.length > 1) extra.push(`<p class="formula">Abonos: ${ps.map(p => `${money(p.amount, 1)} · ${esc(p.method || '')} · ${IN3.fday(p.date)}`).join(' | ')}</p>`); }
     if (n.status === 'Sin cargo') extra.push('<p class="formula">Sin cargo: total $0 por una bonificación autorizada. No genera cobro.</p>');
     if (n.noPay) extra.push('<div class="banner" style="margin:8px 0;border-color:var(--warn)">Esta nota quedó marcada como <b>Pagada</b>, pero no tiene un pago registrado, así que no hay ingreso. Registra el pago o reábrela como Enviada.</div>');
     const msgs = (Store.artistMsgs || []).filter(x => x.artistId === n.artistId && String(x.ref || '').includes('#' + n.invoice) || (x.artistId === n.artistId && x.topic === 'insumos' && String(x.ref || '').includes(n.invoice)));
