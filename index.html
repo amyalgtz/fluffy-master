@@ -2735,7 +2735,7 @@ Views.rendimiento = {
     const list = src.filter(n => (!f.nMonth || (n.month || 'none') === f.nMonth) && (!f.nArtist || n.artistId === f.nArtist) && (!f.nStatus || n.status === f.nStatus));
     this._notesList = list;
     const tot = k => r2(list.filter(n => n.status !== 'Cancelada').reduce((t, n) => t + (n[k] || 0), 0));
-    const due = r2(Store.notes.filter(n => n.status === 'Enviada').reduce((t, n) => t + n.total, 0));
+    const due = r2(Store.notes.filter(n => n.status === 'Enviada').reduce((t, n) => t + num(n.pending), 0));   /* con abonos: lo que falta, no el total */
     return `${due ? `<div class="banner">Por cobrar a lashistas: <b>${money(due, 1)}</b> en notas enviadas sin pagar.</div>` : ''}
       <div class="filters no-print">
         <label class="field">Mes<select data-nf="nMonth"><option value="">Todos</option>${months.map(m => `<option value="${m || 'none'}" ${f.nMonth === (m || 'none') ? 'selected' : ''}>${esc(ymLabel(m))}</option>`).join('')}</select></label>
@@ -3087,7 +3087,7 @@ function productSummary(from, to) {
   const inv = r2(moves.filter(m => m.type === 'Compra').reduce((t, m) => t + m.qty * m.unitCost, 0));
   const notes = Store.appNotes.filter(n => NOTE_DEDUCTS.has(n.status) && inR(n.date || n.month + '-01'));
   const lash = r2(notes.reduce((t, n) => t + num(n.taxable), 0)), tax = r2(notes.reduce((t, n) => t + num(n.tax), 0));
-  const due = r2(notes.filter(n => n.status === 'Enviada').reduce((t, n) => t + num(n.total), 0));
+  const due = r2(notes.filter(n => n.status === 'Enviada').reduce((t, n) => { const f = Store.notes.find(x => x.id === n.id); return t + num(f && f.pending != null ? f.pending : n.total); }, 0));   /* con abonos: lo que falta */
   return { salon, lash, venta: r2(salon + lash), inv, fondo: r2(salon + lash - inv), tax, due };
 }
 
