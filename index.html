@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-01 17:30';
+window.FM_VERSION = '2026-12-04 09:40';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -2153,7 +2153,7 @@ Views.gastos = {
 };
 
 /* ---------- reports ---------- */
-const REPORTS = [['ventas', 'Ventas'], ['comisiones', 'Comisiones'], ['tips', 'Tips'], ['gastos', 'Gastos'], ['utilidad', 'Resumen mensual'], ['lashista', 'Por lashista'], ['servicio', 'Por servicio'], ['payroll', 'Payroll semanal'], ['conciliacion', 'Conciliación Excel'], ['importacion', 'Importación']];
+const REPORTS = [['ventas', 'Ventas'], ['comisiones', 'Comisiones'], ['tips', 'Tips'], ['gastos', 'Gastos'], ['utilidad', 'Resumen mensual'], ['lashista', 'Por lashista'], ['servicio', 'Por servicio'], ['productos', 'Productos'], ['payroll', 'Payroll semanal'], ['conciliacion', 'Conciliación Excel'], ['importacion', 'Importación']];
 function buildReport() {
   const f = S.rep, sales = Logic.filterSales(Store.sales, f), exps = Store.expenses.filter(e => e.day >= f.from && e.day <= f.to);
   const M = v => money(v, 1);
@@ -2195,6 +2195,16 @@ function buildReport() {
       const head = ['Semana Fluffy', 'Lashista', 'Servicios', 'Ventas', 'Descuentos', 'Comisión', 'Tips', 'Total a pagar'], rows = [];
       for (let ws = Dates.fluffyWeekStart(f.to); ws + 6 >= f.from; ws -= 7) Logic.calculatePayroll(sales, Math.max(ws, f.from), Math.min(ws + 6, f.to)).forEach(r => rows.push([weekLabel(ws), r.name, r.count, r.ventas, r.descuentos, r.comision, r.tips, r.total]));
       return { cols: head.map((l, i) => ({ label: l, r: i > 1, f: i === 2 ? intf : (i > 2 ? M : null) })), rows, cap: 300, aoa: [head].concat(rows) };
+    }
+    case 'productos': {
+      const all = ProdSales.rows(f.from, f.to).filter(x => !f.method || (x.method || 'Sin registrar') === f.method), TY = ['Público', 'Estudiante', 'Salón (lashistas)', 'En línea'], sh = ['Público', 'Estudiantes', 'Lashistas', 'En línea'];
+      const by = new Map(); all.forEach(x => { const k = x.code + '|' + x.name, o = by.get(k) || { code: x.code, name: x.name, q: {}, qty: 0, gross: 0, disc: 0, amount: 0 }; o.q[x.type] = (o.q[x.type] || 0) + x.qty; o.qty += x.qty; o.gross = r2(o.gross + x.gross); o.disc = r2(o.disc + x.disc); o.amount = r2(o.amount + x.amount); by.set(k, o); });
+      const list = [...by.values()].sort((a, b) => b.amount - a.amount), head = ['Código', 'Producto'].concat(sh, ['Unidades', 'Precio lista', 'Descuento', 'Neto']);
+      const rows = list.map(o => [o.code, o.name].concat(TY.map(t => o.q[t] || 0), [o.qty, o.gross, o.disc, o.amount]));
+      const sum = i => rows.reduce((a, r) => a + r[i], 0), foot = rows.length ? ['Total', ''].concat([2, 3, 4, 5, 6].map(sum), [r2(sum(7)), r2(sum(8)), r2(sum(9))]) : null;
+      const det = [[], ['Detalle'], ['Fecha', 'Tipo', 'Código', 'Producto', 'Cantidad', 'Monto', 'Cliente / lashista', 'Método', 'TXN']].concat(all.map(x => [Dates.toISO(x.day), x.type, x.code, x.name, x.qty, x.amount, x.who || '', x.method || '', x.txn || '']));
+      return { cols: head.map((l, i) => ({ label: l, r: i > 1, f: i < 2 ? null : i < 6 ? (v => v ? intf(v) : '—') : i === 6 ? intf : M })), rows, foot, cap: 300, aoa: [head].concat(rows, foot ? [foot] : [], det),
+        note: 'Incluye venta en salón (Público y Estudiantes), notas de insumos a lashistas enviadas o pagadas (sin tax) y pedidos en línea enviados o entregados (sin tax ni envío). Los filtros de lashista y servicio no aplican aquí; el de método de pago sí. El detalle va en la exportación a Excel o CSV.' };
     }
     case 'conciliacion': return reconciliation();
     case 'importacion': return importReport();
