@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-09 13:40';
+window.FM_VERSION = '2026-12-09 13:55';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -14696,6 +14696,15 @@ Store.onChange(() => {
   if ($('#overlay').innerHTML) { UI.stale = true; UI.renderNav(); return; }
   clearTimeout(pending); pending = setTimeout(() => UI.render(), 30);
 });
+/* El menú de la izquierda se redibuja desde muchos lugares (al sincronizar, al cambiar de sección, al llegar datos): siempre conserva hasta dónde lo bajaste. */
+{ const RN = UI.renderNav;
+  UI.renderNav = function () {
+    const n0 = $('#side .nav'), top = n0 ? n0.scrollTop : 0;
+    const r = RN.apply(this, arguments);
+    if (top > 0) { const fix = () => { const n = $('#side .nav'); if (n && Math.abs(n.scrollTop - top) > 1) n.scrollTop = top; }; fix(); requestAnimationFrame(fix); setTimeout(fix, 120); }
+    return r;
+  };
+}
 /* Al tocar un botón o filtro la pantalla se vuelve a dibujar en el mismo lugar: se conserva el scroll (solo sube al inicio si cambias de sección). */
 { const R = UI.render; let last = null;
   UI.render = function () {
