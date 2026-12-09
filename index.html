@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-04 09:40';
+window.FM_VERSION = '2026-12-09 13:40';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -2196,19 +2196,51 @@ function buildReport() {
       for (let ws = Dates.fluffyWeekStart(f.to); ws + 6 >= f.from; ws -= 7) Logic.calculatePayroll(sales, Math.max(ws, f.from), Math.min(ws + 6, f.to)).forEach(r => rows.push([weekLabel(ws), r.name, r.count, r.ventas, r.descuentos, r.comision, r.tips, r.total]));
       return { cols: head.map((l, i) => ({ label: l, r: i > 1, f: i === 2 ? intf : (i > 2 ? M : null) })), rows, cap: 300, aoa: [head].concat(rows) };
     }
-    case 'productos': {
-      const all = ProdSales.rows(f.from, f.to).filter(x => !f.method || (x.method || 'Sin registrar') === f.method), TY = ['Público', 'Estudiante', 'Salón (lashistas)', 'En línea'], sh = ['Público', 'Estudiantes', 'Lashistas', 'En línea'];
-      const by = new Map(); all.forEach(x => { const k = x.code + '|' + x.name, o = by.get(k) || { code: x.code, name: x.name, q: {}, qty: 0, gross: 0, disc: 0, amount: 0 }; o.q[x.type] = (o.q[x.type] || 0) + x.qty; o.qty += x.qty; o.gross = r2(o.gross + x.gross); o.disc = r2(o.disc + x.disc); o.amount = r2(o.amount + x.amount); by.set(k, o); });
-      const list = [...by.values()].sort((a, b) => b.amount - a.amount), head = ['Código', 'Producto'].concat(sh, ['Unidades', 'Precio lista', 'Descuento', 'Neto']);
-      const rows = list.map(o => [o.code, o.name].concat(TY.map(t => o.q[t] || 0), [o.qty, o.gross, o.disc, o.amount]));
-      const sum = i => rows.reduce((a, r) => a + r[i], 0), foot = rows.length ? ['Total', ''].concat([2, 3, 4, 5, 6].map(sum), [r2(sum(7)), r2(sum(8)), r2(sum(9))]) : null;
-      const det = [[], ['Detalle'], ['Fecha', 'Tipo', 'Código', 'Producto', 'Cantidad', 'Monto', 'Cliente / lashista', 'Método', 'TXN']].concat(all.map(x => [Dates.toISO(x.day), x.type, x.code, x.name, x.qty, x.amount, x.who || '', x.method || '', x.txn || '']));
-      return { cols: head.map((l, i) => ({ label: l, r: i > 1, f: i < 2 ? null : i < 6 ? (v => v ? intf(v) : '—') : i === 6 ? intf : M })), rows, foot, cap: 300, aoa: [head].concat(rows, foot ? [foot] : [], det),
-        note: 'Incluye venta en salón (Público y Estudiantes), notas de insumos a lashistas enviadas o pagadas (sin tax) y pedidos en línea enviados o entregados (sin tax ni envío). Los filtros de lashista y servicio no aplican aquí; el de método de pago sí. El detalle va en la exportación a Excel o CSV.' };
-    }
+    case 'productos': { const d = prodReport(f); return { cols: [], rows: [], aoa: d.aoa }; }
     case 'conciliacion': return reconciliation();
     case 'importacion': return importReport();
   }
+}
+/* Reporte de productos vendidos: resumen, quién compra, lo más vendido, semana por semana y detalle */
+function prodReport(f) {
+  const all = ProdSales.rows(f.from, f.to).filter(x => !f.method || (x.method || 'Sin registrar') === f.method);
+  const sum = (l, k) => r2(l.reduce((t, x) => t + (x[k] || 0), 0)), pc = (a, b) => b ? (Math.round(a / b * 1000) / 10) + '%' : '—';
+  const net = sum(all, 'amount'), units = sum(all, 'qty'), disc = sum(all, 'disc');
+  const grp = (l, kf, init) => { const m = new Map(); l.forEach(x => { const k = kf(x), o = m.get(k) || Object.assign({ qty: 0, amount: 0, disc: 0 }, init ? init(x) : {}); o.qty += x.qty; o.amount = r2(o.amount + x.amount); o.disc = r2(o.disc + x.disc); m.set(k, o); }); return [...m.values()]; };
+  const LAB = { 'Público': 'Clientas del salón', 'Estudiante': 'Estudiantes (academia)', 'Salón (lashistas)': 'Lashistas (notas de insumos)', 'En línea': 'Tienda en línea' };
+  const tipos = ['Público', 'Estudiante', 'Salón (lashistas)', 'En línea'].map(t => { const l = all.filter(x => x.type === t); return { name: LAB[t], qty: sum(l, 'qty'), amount: sum(l, 'amount') }; }).filter(t => t.qty || t.amount);
+  const prods = grp(all, x => x.code + '|' + x.name, x => ({ name: x.name, code: x.code })).sort((a, b) => b.qty - a.qty || b.amount - a.amount);
+  const buyers = grp(all, x => x.type + '|' + (x.buyer || x.who || 'Sin nombre'), x => ({ name: x.buyer || x.who || 'Sin nombre', type: LAB[x.type] })).sort((a, b) => b.amount - a.amount);
+  const weeks = grp(all, x => Dates.fluffyWeekStart(x.day), x => ({ ws: Dates.fluffyWeekStart(x.day) })).sort((a, b) => b.ws - a.ws);
+  const det = all.slice().sort((a, b) => b.day - a.day);
+  const dmon = x => Dates.fmt(x, { day: '2-digit', month: 'short' });
+  const aoa = [['Ventas de productos', Dates.fmt(f.from) + ' – ' + Dates.fmt(f.to) + (f.method ? ' · ' + f.method : '')], [], ['Resumen'], ['Ventas de productos (neto)', net], ['Unidades vendidas', units], ['Productos distintos', prods.length], ['Descuentos dados', disc], [],
+    ['Quién compró'], ['Tipo de comprador', 'Unidades', 'Vendido', '% del total']].concat(tipos.map(t => [t.name, t.qty, t.amount, pc(t.amount, net)]), [[], ['Lo más vendido'], ['#', 'Producto', 'Código', 'Unidades', 'Vendido', '% del total']],
+    prods.map((o, i) => [i + 1, o.name, o.code, o.qty, o.amount, pc(o.amount, net)]), [[], ['Quién compra más'], ['Comprador', 'Tipo', 'Unidades', 'Vendido']], buyers.map(b => [b.name, b.type, b.qty, b.amount]),
+    [[], ['Semana por semana (viernes a jueves)'], ['Semana', 'Unidades', 'Vendido']], weeks.map(w => [weekLabel(w.ws), w.qty, w.amount]), [[], ['Detalle de cada venta'], ['Fecha', 'Producto', 'Cantidad', 'Monto', 'Comprador', 'Tipo', 'Método', 'TXN']],
+    det.map(x => [Dates.toISO(x.day), x.name, x.qty, x.amount, x.buyer || x.who || '', LAB[x.type], x.method || '', x.txn || '']));
+  return { all, net, units, disc, tipos, prods, buyers, weeks, det, pc, dmon, LAB, aoa };
+}
+function prodReportBody(f) {
+  const d = prodReport(f), M = v => money(v, 1), kpi = (l, v, s) => `<div class="kpi"><div class="lab">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`;
+  const bar = (v, mx) => `<span style="display:inline-block;height:8px;width:${mx ? Math.max(3, Math.round(v / mx * 110)) : 0}px;background:var(--pink,#e7a9a9);border-radius:4px;vertical-align:middle"></span>`;
+  const top = d.prods[0], mxA = Math.max(1, ...d.prods.map(o => o.amount)), mxW = Math.max(1, ...d.weeks.map(w => w.amount));
+  if (!d.all.length) return `<section class="panel"><h2>Sin ventas de producto</h2><p class="hint">No hay ventas de producto en estas fechas${f.method ? ' con ese método de pago' : ''}. Cambia las fechas arriba.</p></section>`;
+  return `<section class="kpis">${kpi('Vendido en productos', money(d.net), 'ya con descuentos, sin tax ni envío')}${kpi('Unidades vendidas', intf(d.units), `${intf(d.prods.length)} productos distintos`)}${kpi('Más vendido', top ? esc(top.name) : '—', top ? `${intf(top.qty)} unidades · ${money(top.amount)}` : '')}${kpi('Descuentos dados', money(d.disc), d.disc ? 'sobre el precio de lista' : 'ninguno en este periodo')}</section>
+    <div class="grid2b">
+      <section class="panel"><h2>Quién compró</h2><p class="hint">Cuánto se vendió a cada tipo de comprador.</p>
+        ${table([{ label: 'Comprador' }, { label: 'Unid.', r: 1 }, { label: 'Vendido', r: 1 }, { label: '% del total', r: 1 }], d.tipos.map(t => [t.name, intf(t.qty), M(t.amount), d.pc(t.amount, d.net)]), ['Total', intf(d.units), M(d.net), '100%'])}</section>
+      <section class="panel"><h2>Semana por semana</h2><p class="hint">Semanas de viernes a jueves.</p>
+        ${table([{ label: 'Semana' }, { label: 'Unid.', r: 1 }, { label: 'Vendido', r: 1 }, { label: '', html: 1 }], d.weeks.slice(0, 12).map(w => [weekLabel(w.ws).replace(/ – Jue.*/, ''), intf(w.qty), M(w.amount), bar(w.amount, mxW)]))}</section>
+    </div>
+    <section class="panel"><h2>Lo más vendido</h2><p class="hint">Todos los productos, del que más unidades salió al que menos.</p>
+      ${table([{ label: '#', r: 1 }, { label: 'Producto' }, { label: 'Unid.', r: 1 }, { label: 'Vendido', r: 1 }, { label: '% del total', r: 1 }, { label: '', html: 1 }], d.prods.slice(0, 40).map((o, i) => [String(i + 1), o.name, intf(o.qty), M(o.amount), d.pc(o.amount, d.net), bar(o.amount, mxA)]), ['', 'Total', intf(d.units), M(d.net), '100%', ''])}
+      ${d.prods.length > 40 ? `<p class="formula">Mostrando 40 de ${intf(d.prods.length)} productos. Exporta a Excel o CSV para verlos todos.</p>` : ''}</section>
+    <section class="panel"><h2>Quién compra más</h2><p class="hint">Las 10 personas con más compras en el periodo.</p>
+      ${table([{ label: 'Comprador' }, { label: 'Tipo' }, { label: 'Unid.', r: 1 }, { label: 'Vendido', r: 1 }], d.buyers.slice(0, 10).map(b => [b.name, b.type, intf(b.qty), M(b.amount)]))}</section>
+    <section class="panel"><h2>Detalle de cada venta</h2><p class="hint">Las 100 más recientes. En Excel o CSV salen todas.</p>
+      ${table([{ label: 'Fecha' }, { label: 'Producto' }, { label: 'Cant.', r: 1 }, { label: 'Monto', r: 1 }, { label: 'Comprador' }, { label: 'Método' }], d.det.slice(0, 100).map(x => [d.dmon(x.day), x.name, intf(x.qty), M(x.amount), x.buyer || x.who || '—', x.method || '—']))}</section>
+    <p class="formula">Incluye lo vendido en el salón (clientas y estudiantes), las notas de insumos a lashistas enviadas o pagadas (sin tax) y los pedidos en línea enviados o entregados (sin tax ni envío). Son los mismos datos de «Ventas de productos».</p>`;
 }
 function reconciliation() {
   const hist = Logic.calculateMonthlySummary(Store.hist.sales, Store.hist.expenses, DATA.rentas), byM = new Map(hist.map(m => [m.ym, m]));
@@ -2254,15 +2286,15 @@ function importReport() {
 }
 Views.reportes = {
   html() {
-    const f = S.rep, r = buildReport(), shown = r.cap ? r.rows.slice(0, r.cap) : r.rows, noFilters = ['conciliacion', 'importacion'].includes(f.tab);
+    const f = S.rep, isP = f.tab === 'productos', r = isP ? { cols: [], rows: [] } : buildReport(), shown = r.cap ? r.rows.slice(0, r.cap) : r.rows, noFilters = ['conciliacion', 'importacion'].includes(f.tab);
     return `<div class="head"><div><h1>Reportes</h1><p>${noFilters ? 'Revisión de la importación del Excel.' : `${Dates.fmt(f.from)} – ${Dates.fmt(f.to)}`}</p></div>${exportButtons('rep')}</div>
       <div class="tabs no-print" role="tablist">${REPORTS.map(([k, l]) => `<button role="tab" class="${f.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}</div>
       ${noFilters ? '' : `<div class="filters no-print">
         <label class="field">Fecha desde<input type="date" data-r="from" value="${Dates.toISO(f.from)}"></label><label class="field">Fecha hasta<input type="date" data-r="to" value="${Dates.toISO(f.to)}"></label>
-        <label class="field">Lashista<select data-r="artist">${artistOptions(f.artist, 1, 1)}</select></label><label class="field">Servicio<select data-r="service">${serviceOptions(f.service, 1, 1)}</select></label>
+        ${isP ? '' : `<label class="field">Lashista<select data-r="artist">${artistOptions(f.artist, 1, 1)}</select></label><label class="field">Servicio<select data-r="service">${serviceOptions(f.service, 1, 1)}</select></label>`}
         <label class="field">Método de pago<select data-r="method"><option value="">Todos</option>${['Sin registrar'].concat(Store.config.methods).map(m => `<option ${f.method === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label></div>`}
       ${r.note ? `<p class="formula" style="margin:-6px 0 14px">${esc(r.note)}</p>` : ''}
-      <div class="${r.wrap ? 'wraptable ' + r.wrap : ''}">${table(r.cols, shown, r.foot)}</div>
+      ${isP ? prodReportBody(f) : `<div class="${r.wrap ? 'wraptable ' + r.wrap : ''}">${table(r.cols, shown, r.foot)}</div>`}
       ${r.cap && r.rows.length > r.cap ? `<p class="formula">Mostrando ${r.cap} de ${intf(r.rows.length)} filas. Exporta a Excel o CSV para verlas todas.</p>` : ''}`;
   },
   mount(root) {
@@ -2290,9 +2322,10 @@ Views.marketing = {
 Views.config = {
   html() {
     const c = Store.config, ro = !Store.writable();
-    const months = Object.keys(c.rentas || {}).sort();
     const { y, m } = Dates.parts(Dates.today()); const cur = `${y}-${String(m + 1).padStart(2, '0')}`;
-    if (!months.includes(cur)) months.push(cur);
+    const first = Object.keys(c.rentas || {}).sort()[0] || cur, set = new Set(Object.keys(c.rentas || {}));   // todos los meses desde el primero registrado hasta hoy, también los que no tienen renta
+    for (let ym = first; ym <= cur; ym = shiftMonth(ym, 1)) set.add(ym);
+    const months = [...set].sort().reverse();
     return `<div class="head"><div><h1>Configuración</h1><p>Categorías, métodos de pago, rentas mensuales y datos.</p></div></div>
       <div class="grid2b">
         <section class="panel"><h2>Categorías de gasto</h2><p class="hint">Se usan al registrar gastos.</p>
@@ -14663,6 +14696,15 @@ Store.onChange(() => {
   if ($('#overlay').innerHTML) { UI.stale = true; UI.renderNav(); return; }
   clearTimeout(pending); pending = setTimeout(() => UI.render(), 30);
 });
+/* Al tocar un botón o filtro la pantalla se vuelve a dibujar en el mismo lugar: se conserva el scroll (solo sube al inicio si cambias de sección). */
+{ const R = UI.render; let last = null;
+  UI.render = function () {
+    const mn = $('#main'), st = mn ? mn.scrollTop : 0, wy = window.scrollY || 0, same = last === UI.route && !UI._noKeepScroll;
+    const r = R.apply(this, arguments);
+    if (same) { const m2 = $('#main'); if (m2 && st) m2.scrollTop = st; if (wy) window.scrollTo(0, wy); }
+    last = UI.route; return r;
+  };
+}
 UI.render();
 Store.connect();
 
