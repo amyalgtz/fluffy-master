@@ -14700,8 +14700,10 @@ Store.onChange(() => {
 { const R = UI.render; let last = null;
   UI.render = function () {
     const mn = $('#main'), st = mn ? mn.scrollTop : 0, wy = window.scrollY || 0, same = last === UI.route && !UI._noKeepScroll;
+    const sd = $('#side .nav'), sst = sd ? sd.scrollTop : 0, keepSide = () => { const s2 = $('#side .nav'); if (s2 && sst && Math.abs(s2.scrollTop - sst) > 1) s2.scrollTop = sst; };   // el menú de la izquierda nunca vuelve arriba solo
     const r = R.apply(this, arguments);
     if (same) { const m2 = $('#main'); if (m2 && st) m2.scrollTop = st; if (wy) window.scrollTo(0, wy); }
+    keepSide(); requestAnimationFrame(keepSide);
     last = UI.route; return r;
   };
 }
