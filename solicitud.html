@@ -84,7 +84,7 @@ nav.tab{position:fixed;left:0;right:0;bottom:0;z-index:7;height:calc(var(--navh)
 nav.tab button{flex:1;max-width:150px;border:0;background:none;color:var(--barink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;font-weight:600;height:var(--navh);position:relative}
 nav.tab button.on{color:var(--mauve)}nav.tab button.on::before{content:"";position:absolute;top:0;left:28%;right:28%;height:3px;border-radius:0 0 3px 3px;background:var(--acc)}nav.tab svg{width:22px;height:22px}
 .sheet{position:fixed;inset:0;z-index:20;display:flex;align-items:flex-end;justify-content:center;background:var(--ovl)}
-.sheet .pane{background:var(--bg);width:min(560px,100%);max-height:90vh;overflow:auto;border-radius:20px 20px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom))}
+.sheet .pane{position:relative;background:var(--bg);width:min(560px,100%);max-height:90vh;overflow:auto;border-radius:20px 20px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom))}
 .sheet .grab{width:38px;height:4px;border-radius:3px;background:var(--line);margin:2px auto 10px}
 .done{text-align:center;padding:22px 0 10px}.done .tick{width:54px;height:54px;border-radius:50%;background:var(--sage);color:var(--bg);display:grid;place-items:center;font-size:26px;margin:0 auto 10px}
 .login{max-width:380px;margin:0 auto;padding-top:calc(46px + env(safe-area-inset-top))}.login .logo{height:76px;width:auto;display:block;margin:0 auto 10px}.login h1{font-size:22px}.tgl-fl{position:fixed;top:calc(8px + env(safe-area-inset-top));right:12px;z-index:6}
@@ -312,6 +312,7 @@ nav.tab button.on{color:var(--mauve)}nav.tab button.on::before{content:"";positi
     if (!S.in) return renderLogin();
     if (!isMgr() && S.view !== 'yo') S.view = 'yo';
     ({ hoy: vHoy, caja: vCaja, dep: vDep, pay: vPay, yo: vYo })[S.view]();
+    if (isMgr()) { if (!S.proj) need('proj', 'fm_mgr_proyeccion'); projPop(); }   // proyección del día: aviso al entrar, sea cual sea la pantalla de inicio
   }
   const errBox = r => `<p class="err">${esc(r.err)}</p><button class="btn line" data-retry>Intentar otra vez</button>`;
   const bindRetry = (key) => $$('[data-retry]').forEach(b => b.onclick = () => { S[key] = null; render(); });
@@ -392,6 +393,20 @@ nav.tab button.on{color:var(--mauve)}nav.tab button.on::before{content:"";positi
     const wc = $('#weekcard'); if (wc) wc.onclick = () => { S.yo = 'sem'; go('yo'); };
     $('#refresh').onclick = () => { S.today = S.dep = S.myWeek0 = S.ops = null; if (isMgr()) { S.team = null; S.comp = undefined; } render(); };
     bindRetry('today');
+  }
+  /* Aviso al entrar: proyección del día (solo manager, una vez por sesión). Si la función aún no existe en la base, simplemente no sale. */
+  function projPop() {
+    const p = S.proj; if (!isMgr() || !p || p.err || !p.ok || !Number(p.count) || $('.sheet')) return;
+    const key = 'fm-proy-' + todayISO(); let seen = false; try { seen = sessionStorage.getItem(key) === '1'; } catch (e) { }
+    if (seen || S.projShown) return; S.projShown = true; try { sessionStorage.setItem(key, '1'); } catch (e) { }
+    const by = p.by_artist || [], mx = Math.max(1, ...by.map(x => Number(x.total))), cita = n => `${n} cita${Number(n) === 1 ? '' : 's'}`;
+    sheet(`<button type="button" id="proyx" aria-label="Cerrar" style="position:absolute;top:8px;right:8px;width:44px;height:44px;border:0;border-radius:50%;background:transparent;color:var(--ink);font-size:30px;line-height:1;cursor:pointer">×</button><h2 style="margin-top:4px;padding-right:40px">Tu proyección de hoy</h2><p class="muted small" style="margin:0 0 12px">${esc(fdate(todayISO()))}</p>
+      <div style="background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:10px"><b style="display:block;font-size:32px;line-height:1.1;color:var(--mauve)">${M(p.total)}</b><span class="muted" style="font-size:13.5px">proyectados con ${cita(p.count)} de hoy</span></div>
+      <div class="li" style="padding:9px 0;border-bottom:1px solid var(--line)"><span>Ya cobrado<br><small class="muted">${cita(p.paid_count)}</small></span><b>${M(p.paid_total)}</b></div>
+      <div class="li" style="padding:9px 0;border-bottom:1px solid var(--line)"><span>Falta por cobrar<br><small class="muted">${cita(p.open_count)}</small></span><b>${M(p.open_total)}</b></div>
+      <h3 style="margin:14px 0 4px;font-size:14px">Por lashista</h3>
+      ${by.map(x => `<div style="display:grid;grid-template-columns:1fr 90px auto;gap:8px;align-items:center;padding:5px 0;font-size:14px"><span>${esc(x.artist)} <small class="muted">${cita(x.count)}</small></span><i style="display:block;height:8px;border-radius:4px;background:var(--mauve);width:${Math.max(4, Math.round(Number(x.total) / mx * 90))}px"></i><b>${M(x.total)}</b></div>`).join('')}
+      <p class="muted small" style="margin:10px 0 0">Es lo que está en la agenda de hoy, sin tips ni tax. No incluye canceladas ni no-shows.</p>`, () => { $('#proyx').onclick = closeSheet; });
   }
   // la meta semanal cuenta como cumplida desde el 94.6% (igual que en el admin)
   const metaCumple = (sales, meta) => Number(meta) > 0 && Math.round(Number(sales) / Number(meta) * 1000) / 1000 >= 0.946, pc1 = (sales, meta) => (Math.round(Number(sales) / Number(meta) * 1000) / 10).toLocaleString('es-MX');
