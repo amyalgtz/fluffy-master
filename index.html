@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-11 11:10';
+window.FM_VERSION = '2026-12-14 12:40';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -3500,6 +3500,73 @@ Views.gastos.mount = function (root) {
     });
   });
 };
+
+/* ---------- Gastos · categorizar rápido (varios gastos con una sola clave) ----------
+   · Solo gastos de la app (los que vienen del Excel de origen no se pueden cambiar aquí).
+   · Respeta los filtros de Gastos (fechas, búsqueda, categoría). Una clave confirma todo el lote
+     y cada gasto queda en la bitácora con el mismo formato de siempre (UPDATE · Categoría: antes → después). */
+const QCAT = {
+  ch: {}, scope: 'sin',
+  key: s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(),
+  base() { return gastosFiltered().filter(e => e.source === 'app'); },
+  open(scope, keep) {
+    if (!keep) this.ch = {};
+    this.scope = scope || this.scope;
+    const base = this.base(), sin = e => e.category === 'Sin categoría';
+    const nExcel = gastosFiltered().filter(e => e.source !== 'app' && sin(e)).length;
+    let list = this.scope === 'sin' ? base.filter(sin) : base.slice();
+    const total = list.length;
+    list.sort((a, b) => this.key(a.description).localeCompare(this.key(b.description)) || (b.day - a.day));
+    list = list.slice(0, 150);
+    const cats = Store.config.categories;
+    const opt = e => { const cur = this.ch[e.id] || e.category, all = cats.includes(cur) ? cats : [cur].concat(cats);
+      return `<select data-qc="${esc(e.id)}" style="min-width:150px;max-width:100%">${all.map(c => `<option value="${esc(c)}" ${c === cur ? 'selected' : ''}>${esc(c === 'Sin categoría' ? '— elegir —' : c)}</option>`).join('')}</select>`; };
+    const rows = list.map(e => `<div class="qrow" style="display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line)">
+        <div style="flex:1 1 200px;min-width:0"><b>${esc(title(e.description))}</b><div style="color:var(--muted);font-size:13px">${Dates.fmt(e.day)} · ${money(e.amount, 1)}</div></div>${opt(e)}</div>`).join('');
+    UI.modal(`<h3 style="margin:0 0 4px">Categorizar gastos</h3>
+      <p style="color:var(--muted);margin:0 0 10px">Elige la categoría en cada gasto. Si hay varios con el mismo detalle, se la pongo a todos los que sigan sin categoría. Al final confirmas una sola vez con tu clave.</p>
+      <div class="chips" style="margin:0 0 8px"><button class="chip ${this.scope === 'sin' ? 'on' : ''}" data-qs="sin">Sin categoría</button><button class="chip ${this.scope === 'todos' ? 'on' : ''}" data-qs="todos">Todos los filtrados</button></div>
+      ${nExcel ? `<p class="formula" style="margin:0 0 8px">${intf(nExcel)} gasto(s) sin categoría vienen del Excel de origen y no se pueden cambiar aquí.</p>` : ''}
+      <div style="max-height:52vh;overflow:auto;border-top:1px solid var(--line)">${rows || '<p style="color:var(--muted);padding:14px 0">No hay gastos de la app en esta lista. Ajusta los filtros de Gastos si buscas otros.</p>'}</div>
+      ${total > list.length ? `<p class="formula" style="margin:8px 0 0">Mostrando ${intf(list.length)} de ${intf(total)}. Guarda y vuelve a abrir para seguir con el resto.</p>` : ''}
+      <p class="err" data-qerr style="color:var(--bad);font-size:13px;font-weight:600;min-height:18px;margin:8px 0 0"></p>
+      <div class="acts"><button class="btn" data-qx="no">Cancelar</button><button class="btn primary" data-qx="ok"></button></div>`, m => {
+        const ok = $('[data-qx=ok]', m), n = () => Object.keys(this.ch).length;
+        const upd = () => { ok.textContent = n() ? `Guardar ${intf(n())} cambio${n() === 1 ? '' : 's'}` : 'Guardar'; ok.disabled = !n(); }; upd();
+        $$('[data-qs]', m).forEach(b => b.onclick = () => { UI.close(); QCAT.open(b.dataset.qs, true); });
+        $$('[data-qc]', m).forEach(sel => sel.onchange = () => {
+          const id = sel.dataset.qc, e = list.find(x => x.id === id), v = sel.value;
+          if (v === e.category) delete this.ch[id]; else this.ch[id] = v;
+          if (e.category === 'Sin categoría' && v !== 'Sin categoría') $$('[data-qc]', m).forEach(o => { const f = list.find(x => x.id === o.dataset.qc);
+            if (f && f.id !== id && f.category === 'Sin categoría' && !this.ch[f.id] && this.key(f.description) === this.key(e.description)) { o.value = v; this.ch[f.id] = v; } });
+          upd();
+        });
+        $('[data-qx=no]', m).onclick = () => { this.ch = {}; UI.close(); };
+        ok.onclick = async () => {
+          const ids = Object.keys(this.ch); if (!ids.length) return;
+          const ed = await Claves.ask('Confirmar cambio de categoría', { hint: `Vas a cambiar la categoría de ${ids.length} gasto(s). Escribe tu clave; quedará registrado a tu nombre.` });
+          if (!ed) return;
+          ok.disabled = true; ok.textContent = 'Guardando…'; let done = 0, fail = 0;
+          for (const id of ids) {
+            const e = Store.expenses.find(x => x.id === id && x.source === 'app'); if (!e) { fail++; continue; }
+            const before = expAsDoc(e), after = { ...before, category: this.ch[id] };
+            try {
+              await Store.saveExpense(after, e.id, ed);
+              await Audit.log({ entity: 'EXPENSE', entityId: e.id, entityLabel: e.description, action: 'UPDATE', before, after, changes: [{ field: 'Categoría', from: String(before.category), to: String(after.category) }], byName: ed.name, byEditorId: ed.id });
+              done++;
+            } catch (er) { fail++; }
+          }
+          this.ch = {};
+          if (fail) { $('[data-qerr]', m).textContent = `${done} guardados, ${fail} no se pudieron guardar. Vuelve a intentarlo con los que faltan.`; ok.textContent = 'Listo'; ok.disabled = false; ok.onclick = UI.close; }
+          else { UI.close(); UI.toast(`${done} gasto${done === 1 ? '' : 's'} actualizado${done === 1 ? '' : 's'}`); }
+        };
+      });
+  },
+};
+window.QCAT = QCAT;
+{ const h0 = Views.gastos.html, m0 = Views.gastos.mount;
+  Views.gastos.html = function () { return h0.call(this).replace('<button class="btn primary" data-add>', `<button class="btn" data-qcat ${Store.writable() ? '' : 'disabled'}>Categorizar rápido</button><button class="btn primary" data-add>`); };
+  Views.gastos.mount = function (root) { m0.call(this, root); const b = $('[data-qcat]', root); if (b) b.onclick = () => QCAT.open('sin', false); }; }
 
 /* ---------- Configuración: claves y bitácora ---------- */
 const _cfgHtml3 = Views.config.html, _cfgMount3 = Views.config.mount;
