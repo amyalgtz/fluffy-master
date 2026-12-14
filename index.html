@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-14 13:05';
+window.FM_VERSION = '2026-12-14 13:40';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -9535,6 +9535,7 @@ Views.crep = {
     if (tab === 'soc') { const ym = FIN.symb(), k = FIN.checks(ym), c = k.c, [pf, pt] = FIN.mr(shiftMonth(ym, -1)), [yf, yt] = FIN.mr(shiftMonth(ym, -12)), p = FIN.calc(pf, pt), y = FIN.calc(yf, yt), com = (FIN.rc(ym, 'socios') || {}).text || '';
       body = `<section class="panel"><h2>Reporte para socios · ${esc(ymLabel(ym))}</h2>${k.complete ? '' : `<div class="banner">Cifras preliminares: faltan ${k.items.filter(i => !i.ok).length} datos para el resultado (${k.items.filter(i => !i.ok).map(i => i.t.toLowerCase()).join('; ')}).</div>`}<div class="tablewrap"><table><thead><tr><th>Concepto</th><th class="r">${esc(ymLabel(ym))}</th><th class="r">${esc(ymLabel(shiftMonth(ym, -1)))}</th><th class="r">${esc(ymLabel(shiftMonth(ym, -12)))}</th></tr></thead><tbody>${[['Ventas netas', c.netas, p.netas, y.netas], ['Cobrado', c.cobrado, p.cobrado, y.cobrado], ['Gastos registrados', c.gTot, p.gTot, y.gTot]].map(([a, v, q, w]) => `<tr><td>${a}</td><td class="r"><b>${F$(v)}</b></td><td class="r">${F$(q)}</td><td class="r">${F$(w)}</td></tr>`).join('')}<tr><td>Resultado</td><td class="r"><b>${k.complete ? F$(k.resultado) : 'Pendiente'}</b></td><td class="r">—</td><td class="r">—</td></tr></tbody></table></div>
         <label class="field" style="margin-top:16px">Comentarios de la contadora para los socios<textarea class="inp" rows="4" data-soc placeholder="Ej. Octubre cerró 8% arriba de septiembre por…">${esc(com)}</textarea></label><div class="acts"><button class="btn" data-soc-save>Guardar comentarios</button><button class="btn primary" data-soc-pdf>${ic('dl')}Descargar PDF</button></div></section>`; }
+    else if (tab === 'com' || tab === 'coml') body = COM.html(tab, r);
     else { const d = repData(tab, r.from, r.to); body = `<section class="panel"><h2>${REPS[tab]}</h2><p class="hint">${esc(r.label)}</p><div class="tablewrap"><table><thead><tr>${d.head.map((h, i) => `<th class="${d.fmt[i] ? 'r' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${d.rows.map(row => `<tr>${row.map((v, i) => `<td class="${d.fmt[i] ? 'r' : ''}">${d.fmt[i] ? rfmt(v, d.fmt[i]) : `<b style="font-weight:600">${esc(v)}</b>`}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${d.head.length}" class="mutedc" style="padding:24px;text-align:center">Sin datos en este período.</td></tr>`}</tbody>${d.total ? `<tfoot><tr>${d.total.map((v, i) => `<td class="${d.fmt[i] ? 'r' : ''}">${d.fmt[i] ? rfmt(v, d.fmt[i]) : esc(v)}</td>`).join('')}</tr></tfoot>` : ''}</table></div>${d.note ? `<p class="formula">${esc(d.note)}</p>` : ''}</section>`; }
     return `${fhead('Reportes', 'Por período, con exportación a CSV o Excel.', tab === 'soc' ? '' : `<button class="btn" data-fx="rep">${ic('dl')}CSV</button><button class="btn" data-fxl="rep">${ic('dl')}Excel</button>`)}${finNav()}<div class="chips" style="margin:-6px 0 18px">${Object.entries(REPS).map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-rp="${k}">${l}</button>`).join('')}</div>${body}`;
   },
@@ -9548,6 +9549,114 @@ Views.crep = {
     p.onclick = async () => { try { await save(); } catch (e) {} FIN.pdfSocios(ym); };
   },
 };
+/* ---------- Contabilidad · Comisiones (por mes y por lashista) con detalle al tocar ----------
+   Mismas cifras que Nómina (Logic.calculatePayroll). Tocar un mes abre sus lashistas; tocar una lashista
+   abre su detalle: por semana (viernes a jueves), por servicio y cada venta. Solo lectura + CSV. */
+const COM = {
+  tabSel: 'sem',
+  net: s => r2(num(s.price) - num(s.discount)),
+  pct: (c, n) => n > 0 ? r2(c / n * 100) : 0,
+  sum(list, k) { return r2(list.reduce((a, x) => a + num(x[k]), 0)); },
+  regGasto(k) { return r2(k.gastos.filter(e => /commission|comisi|salary|n[oó]mina/i.test(e.category || '')).reduce((a, e) => a + num(e.amount), 0)); },
+  style() { return `<style id="comui">
+    .cmk{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 18px}
+    .cmk>div{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--bg);min-width:0}
+    .cmk .l{font-size:12.5px;color:var(--muted)} .cmk .v{font-size:22px;font-weight:700;color:var(--ink);margin-top:2px;overflow-wrap:anywhere} .cmk .lead .v{color:var(--pink-deep)}
+    .cmlist{display:flex;flex-direction:column;gap:10px}
+    .cmrow{all:unset;box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto 22px;gap:6px 14px;align-items:center;width:100%;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--bg);cursor:pointer;color:var(--ink);transition:background .15s,border-color .15s}
+    .cmrow:hover{background:var(--blush);border-color:var(--pink)} .cmrow:active{transform:scale(.995)} .cmrow:focus-visible{outline:2px solid var(--pink-deep);outline-offset:2px}
+    .cmrow.dim{opacity:.6}
+    .cmav{width:40px;height:40px;border-radius:50%;background:var(--blush);color:var(--pink-deep);display:grid;place-items:center;font-weight:700;border:1px solid var(--line)}
+    .cmmain{min-width:0;display:flex;flex-direction:column;gap:4px} .cmmain b{font-size:15.5px}
+    .cmsub{font-size:12.5px;color:var(--muted);font-weight:500}
+    .cmbar{display:block;height:6px;border-radius:99px;background:var(--line);overflow:hidden;max-width:420px} .cmbar i{display:block;height:100%;background:var(--pink-deep);border-radius:99px}
+    .cmnum{text-align:right;display:flex;flex-direction:column;gap:3px;align-items:flex-end} .cmnum b{font-size:17px}
+    .cmgo{font-size:22px;color:var(--muted);text-align:center}
+    .cmhelp{color:var(--muted);font-size:13px;margin:-4px 0 14px}
+    .cmtabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+    .cmback{all:unset;cursor:pointer;color:var(--pink-deep);font-weight:600;font-size:13.5px;margin:0 0 8px;display:inline-block} .cmback:focus-visible{outline:2px solid var(--pink-deep);outline-offset:2px}
+    .cmmod .tablewrap{max-height:46vh;overflow:auto}
+    @media (max-width:640px){.cmk>div:last-child:nth-child(odd){grid-column:1/-1}.cmrow{grid-template-columns:auto minmax(0,1fr) 18px}.cmnum{grid-column:2;grid-row:2;align-items:flex-start;text-align:left}.cmgo{grid-column:3;grid-row:1}}
+  </style>`; },
+  kpis(items) { return `<div class="cmk">${items.map(([l, v, lead]) => `<div class="${lead ? 'lead' : ''}"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`; },
+  artistRows(pr, attr) {
+    const mx = Math.max(1, ...pr.map(x => x.total));
+    return `<div class="cmlist">${pr.map(x => `<button type="button" class="cmrow" ${attr}="${esc(x.key)}" aria-label="Ver detalle de ${esc(title(x.name))}">
+      <span class="cmav">${esc(String(x.name || '?').trim().charAt(0).toUpperCase())}</span>
+      <span class="cmmain"><b>${esc(title(x.name))}</b><span class="cmsub">${intf(x.count)} servicios · ventas netas ${F$(x.netas)} · comisión ${r2(x.pct * 100)}%</span><span class="cmbar"><i style="width:${(x.total / mx * 100).toFixed(1)}%"></i></span></span>
+      <span class="cmnum"><b>${F$(x.total)}</b><span class="cmsub">${F$(x.comision)} + ${F$(x.tips)} propinas</span></span><span class="cmgo" aria-hidden="true">›</span></button>`).join('')}</div>`;
+  },
+  html(tab, r) {
+    if (tab === 'coml') {
+      const c = FIN.calc(r.from, r.to), pr = Logic.calculatePayroll(c.d.sales, r.from, r.to), T = k => this.sum(pr, k);
+      return `${this.style()}<section class="panel"><h2>Comisiones por lashista</h2><p class="hint">${esc(r.label)}</p>
+        ${this.kpis([['Total a pagar', F$(T('total')), 1], ['Comisión', F$(T('comision'))], ['Propinas', F$(T('tips'))], ['Ventas netas', F$(T('netas'))]])}
+        ${pr.length ? `<p class="cmhelp">Toca una lashista para ver el detalle: por semana, por servicio y cada venta.</p>${this.artistRows(pr, 'data-cl')}` : '<div class="empty"><b>No hay ventas en este período</b>Cambia el mes o el rango arriba.</div>'}</section>`;
+    }
+    const L = []; let ym = shiftMonth(FIN.symb(), -11);
+    for (let i = 0; i < 12; i++, ym = shiftMonth(ym, 1)) { const [f, t] = FIN.mr(ym), k = FIN.calc(f, t), pr = Logic.calculatePayroll(k.d.sales, f, t);
+      L.push({ ym, count: pr.reduce((a, x) => a + x.count, 0), netas: this.sum(pr, 'netas'), com: this.sum(pr, 'comision'), tips: this.sum(pr, 'tips'), total: this.sum(pr, 'total'), reg: this.regGasto(k) }); }
+    const first = L.findIndex(x => x.count > 0), rows = (first < 0 ? [] : L.slice(first)).reverse(), mx = Math.max(1, ...rows.map(x => x.total)), T = k => r2(rows.reduce((a, x) => a + x[k], 0));
+    const chip = x => { const d = r2(x.total - x.reg); return Math.abs(d) < 1 ? '<span class="tag ok">Cuadra con Gastos</span>' : d > 0 ? `<span class="tag warn">Falta anotar ${F$(d)}</span>` : `<span class="tag warn">Anotado de más ${F$(-d)}</span>`; };
+    return `${this.style()}<section class="panel"><h2>Comisiones por mes</h2><p class="hint">Hasta ${esc(ymLabel(FIN.symb()))} · últimos 12 meses</p>
+      ${this.kpis([['Total a lashistas', F$(T('total')), 1], ['Comisión', F$(T('com'))], ['Propinas', F$(T('tips'))], ['Registrado como gasto', F$(T('reg'))]])}
+      ${rows.length ? `<p class="cmhelp">Toca un mes para ver cuánto le tocó a cada lashista. “Cuadra con Gastos” significa que lo que se pagó ya está anotado en Gastos.</p>
+      <div class="cmlist">${rows.map(x => `<button type="button" class="cmrow" data-cm="${x.ym}" aria-label="Ver ${esc(ymLabel(x.ym))}">
+        <span class="cmav" aria-hidden="true">${esc(String(ymLabel(x.ym)).slice(0, 3))}</span>
+        <span class="cmmain"><b>${esc(ymLabel(x.ym))}</b><span class="cmsub">${intf(x.count)} servicios · comisión ${F$(x.com)} + ${F$(x.tips)} propinas</span><span class="cmbar"><i style="width:${(x.total / mx * 100).toFixed(1)}%"></i></span></span>
+        <span class="cmnum"><b>${F$(x.total)}</b>${chip(x)}</span><span class="cmgo" aria-hidden="true">›</span></button>`).join('')}</div>` : '<div class="empty"><b>Todavía no hay comisiones en estos meses</b></div>'}</section>`;
+  },
+  bind(root) {
+    const r = FIN.fr();
+    $$('[data-cl]', root).forEach(b => b.onclick = () => this.artist(b.dataset.cl, r.from, r.to, r.label, null));
+    $$('[data-cm]', root).forEach(b => b.onclick = () => this.month(b.dataset.cm));
+  },
+  month(ym) {
+    const [f, t] = FIN.mr(ym), k = FIN.calc(f, t), pr = Logic.calculatePayroll(k.d.sales, f, t), T = key => this.sum(pr, key), reg = this.regGasto(k);
+    UI.modal(`<div class="cmmod">${this.style()}<h3 style="margin:0 0 2px">Comisiones de ${esc(ymLabel(ym))}</h3><p class="mutedc" style="margin:0 0 14px">Lo que le tocó a cada lashista este mes.</p>
+      ${this.kpis([['Total a pagar', F$(T('total')), 1], ['Comisión', F$(T('comision'))], ['Propinas', F$(T('tips'))], ['Registrado como gasto', F$(reg)]])}
+      ${pr.length ? `<p class="cmhelp">Toca una lashista para ver sus ventas.</p>${this.artistRows(pr, 'data-cl')}` : '<p class="mutedc">No hay ventas este mes.</p>'}
+      <div class="acts"><button class="btn" data-cx="csv" ${pr.length ? '' : 'disabled'}>${ic('dl')}CSV</button><button class="btn primary" data-cx="c">Cerrar</button></div></div>`, m => {
+      m.style.maxWidth = '720px';
+      $('[data-cx=c]', m).onclick = UI.close;
+      $('[data-cx=csv]', m).onclick = () => FIN.csv(`Comisiones_${ym}.csv`, [['Lashista', 'Servicios', 'Ventas netas', 'Comisión', '% comisión', 'Propinas', 'Total a pagar']].concat(pr.map(x => [x.name, x.count, x.netas, x.comision, r2(x.pct * 100), x.tips, x.total])));
+      $$('[data-cl]', m).forEach(b => b.onclick = () => this.artist(b.dataset.cl, f, t, ymLabel(ym), ym));
+    });
+  },
+  artist(key, from, to, label, backYm) {
+    const c = FIN.calc(from, to), sales = c.d.sales.filter(s => s.artistKey === key && s.day >= from && s.day <= to).sort((a, b) => b.day - a.day || String(b.id).localeCompare(String(a.id)));
+    const name = title((sales[0] || {}).artistName || key), netas = r2(sales.reduce((a, s) => a + this.net(s), 0)), com = this.sum(sales, 'commission'), tips = this.sum(sales, 'tip');
+    const tabs = [['sem', 'Por semana'], ['svc', 'Por servicio'], ['ven', `Ventas (${intf(sales.length)})`]];
+    const tbl = (head, rows, total, fmt) => `<div class="tablewrap"><table><thead><tr>${head.map((h, i) => `<th class="${fmt[i] ? 'r' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(rw => `<tr>${rw.map((v, i) => `<td class="${fmt[i] ? 'r' : ''}">${fmt[i] === 1 ? F$(v) : fmt[i] === 2 ? v + '%' : fmt[i] === 3 ? intf(v) : fmt[i] === 4 ? v : esc(v)}</td>`).join('')}</tr>`).join('')}${total ? `<tr style="font-weight:700">${total.map((v, i) => `<td class="${fmt[i] ? 'r' : ''}">${fmt[i] === 1 ? F$(v) : fmt[i] === 2 ? v + '%' : fmt[i] === 3 ? intf(v) : esc(v)}</td>`).join('')}</tr>` : ''}</tbody></table></div>`;
+    const body = tab => {
+      if (!sales.length) return '<p class="mutedc">No hay ventas de esta lashista en el período.</p>';
+      if (tab === 'ven') return tbl(['Fecha', 'Clienta', 'Servicio', 'Venta neta', 'Comisión', '%', 'Propina'],
+        sales.map(s => [FD(s.day), title(((s.first || '') + ' ' + (s.last || '')).trim() || '—'), s.service || '—', this.net(s), s.commission, this.pct(s.commission, this.net(s)), s.tip]), ['Total', '', '', netas, com, this.pct(com, netas), tips], [0, 0, 0, 1, 1, 2, 1])
+        + (sales.some(s => s.manual) ? '<p class="mutedc" style="font-size:12.5px;margin:8px 0 0">Algunas comisiones se pusieron a mano; el % puede variar.</p>' : '');
+      if (tab === 'svc') { const g = new Map(); sales.forEach(s => { const k = s.service || 'Sin servicio', o = g.get(k) || { n: 0, net: 0, com: 0, tip: 0 }; o.n++; o.net += this.net(s); o.com += num(s.commission); o.tip += num(s.tip); g.set(k, o); });
+        const rows = [...g.entries()].sort((a, b) => b[1].com - a[1].com).map(([k, o]) => [k, o.n, r2(o.net), r2(o.com), this.pct(o.com, o.net), r2(o.tip)]);
+        return tbl(['Servicio', 'Cantidad', 'Ventas netas', 'Comisión', '%', 'Propinas'], rows, ['Total', sales.length, netas, com, this.pct(com, netas), tips], [0, 3, 1, 1, 2, 1]); }
+      const W = []; for (let ws = Dates.fluffyWeekStart(to); ws + 6 >= from; ws -= 7) { const a = Math.max(ws, from), b = Math.min(ws + 6, to), ss = sales.filter(s => s.day >= a && s.day <= b);
+        if (ss.length) W.push([`${FD(a)} – ${FD(b)}`, ss.length, r2(ss.reduce((x, s) => x + this.net(s), 0)), this.sum(ss, 'commission'), this.sum(ss, 'tip'), r2(this.sum(ss, 'commission') + this.sum(ss, 'tip'))]); }
+      return tbl(['Semana (vie – jue)', 'Servicios', 'Ventas netas', 'Comisión', 'Propinas', 'Total'], W, ['Total', sales.length, netas, com, tips, r2(com + tips)], [0, 3, 1, 1, 1, 1]);
+    };
+    UI.modal(`<div class="cmmod">${this.style()}${backYm ? '<button type="button" class="cmback" data-cx="back">‹ Volver a ' + esc(ymLabel(backYm)) + '</button>' : ''}
+      <h3 style="margin:0 0 2px">${esc(name)}</h3><p class="mutedc" style="margin:0 0 14px">${esc(label)}</p>
+      ${this.kpis([['Total a pagar', F$(r2(com + tips)), 1], ['Comisión', F$(com)], ['Propinas', F$(tips)], ['Ventas netas', F$(netas)], ['Servicios', intf(sales.length)]])}
+      <div class="cmtabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" class="chip ${k === this.tabSel ? 'on' : ''}" data-ct="${k}">${l}</button>`).join('')}</div>
+      <div data-cbody>${body(this.tabSel)}</div>
+      <div class="acts"><button class="btn" data-cx="csv" ${sales.length ? '' : 'disabled'}>${ic('dl')}CSV de ventas</button><button class="btn primary" data-cx="c">Cerrar</button></div></div>`, m => {
+      m.style.maxWidth = '860px';
+      $('[data-cx=c]', m).onclick = UI.close;
+      const bk = $('[data-cx=back]', m); if (bk) bk.onclick = () => this.month(backYm);
+      $$('[data-ct]', m).forEach(b => b.onclick = () => { this.tabSel = b.dataset.ct; $$('[data-ct]', m).forEach(x => x.classList.toggle('on', x === b)); $('[data-cbody]', m).innerHTML = body(this.tabSel); });
+      $('[data-cx=csv]', m).onclick = () => FIN.csv(`Comisiones_${String(name).replace(/\s+/g, '_')}_${Dates.toISO(from)}.csv`, [['Fecha', 'Clienta', 'Servicio', 'Venta neta', 'Comisión', '% comisión', 'Propina']].concat(sales.map(s => [Dates.toISO(s.day), ((s.first || '') + ' ' + (s.last || '')).trim(), s.service || '', this.net(s), s.commission, this.pct(s.commission, this.net(s)), s.tip])));
+    });
+  },
+};
+window.COM = COM;
+{ const m0 = Views.crep.mount; Views.crep.mount = function (root) { m0.call(this, root); if (FIN.st.rp === 'com' || FIN.st.rp === 'coml') COM.bind(root); }; }
+
 FIN.pdfSocios = function (ym) {
   const k = this.checks(ym), c = k.c, [pf, pt] = this.mr(shiftMonth(ym, -1)), [yf, yt] = this.mr(shiftMonth(ym, -12)), p = this.calc(pf, pt), y = this.calc(yf, yt), doc = Pdf.doc(false); if (!doc || !doc.autoTable) return UI.toast('El generador de PDF no cargó.', true);
   Pdf.header(doc, 'Reporte para socios', `${ymLabel(ym)} · preparado por ${FM.member ? FM.member.name : 'Contabilidad'}`);
