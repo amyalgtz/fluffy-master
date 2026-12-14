@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-14 12:40';
+window.FM_VERSION = '2026-12-14 13:05';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -9507,12 +9507,21 @@ Views.cconc = {
   },
 };
 /* ---------- REPORTES ---------- */
-const REPS = { cat: 'Por categoría', svc: 'Servicios y productos', met: 'Por forma de pago', onl: 'Tienda web y salón', ant: 'Anticipos y pendientes', soc: 'Reporte para socios' };
+const REPS = { cat: 'Por categoría', svc: 'Servicios y productos', met: 'Por forma de pago', com: 'Comisiones por mes', coml: 'Comisiones por lashista', onl: 'Tienda web y salón', ant: 'Anticipos y pendientes', soc: 'Reporte para socios' };
 function repData(tab, from, to) {
   const c = FIN.calc(from, to), P = x => x;
   if (tab === 'cat') return { head: ['Categoría', 'Ventas brutas', 'Descuentos', 'Comisión de pedidos en línea', 'Ventas netas', '% del total'], rows: c.cats.map(x => [x.n, x.b, x.d, x.cm, x.net, c.netas ? r2(x.net / c.netas * 100) : 0]), total: ['Total', c.brutas, c.desc, c.com, c.netas, 100], fmt: [0, 1, 1, 1, 1, 2], note: 'Academia y cursos todavía no se registran en Fluffy Master. Los reembolsos tampoco se registran todavía.' };
   if (tab === 'svc') { const sv = c.d.bySvc.map(x => ['Servicio', x.key, x.count, x.netas]), pr = Logic.groupBy(c.d.prods, p => p.name, p => p.amount).map(x => ['Producto', x.key, x.count, x.value]); return { head: ['Tipo', 'Concepto', 'Cantidad', 'Ventas netas'], rows: sv.concat(pr), fmt: [0, 0, 3, 1] }; }
   if (tab === 'met') return { head: ['Forma de pago', 'Cobrado', '% del total'], rows: c.d.methods.map(m => [mk(m.key), m.value, c.cobrado ? r2(m.value / c.cobrado * 100) : 0]), total: ['Total (según Resumen; tienda web a precio neto)', r2(c.d.methods.reduce((a, m) => a + m.value, 0)), 100], fmt: [0, 1, 2], note: 'Los depósitos se cuentan con el método con que se dejaron, el día que se aplican.' };
+  /* Comisiones a lashistas: las mismas cifras de Nómina (Logic.calculatePayroll); "Registrado como gasto" es lo que ya se anotó al pagarlas. */
+  if (tab === 'com') { const L = [], T = [0, 0, 0, 0, 0, 0]; let ym = shiftMonth(FIN.symb(), -11);
+    for (let i = 0; i < 12; i++, ym = shiftMonth(ym, 1)) { const [f, t] = FIN.mr(ym), k = FIN.calc(f, t), pr = Logic.calculatePayroll(k.d.sales, f, t), sm = key => r2(pr.reduce((a, r) => a + num(r[key]), 0)),
+        reg = r2(k.gastos.filter(e => /commission|comisi|salary|n[oó]mina/i.test(e.category || '')).reduce((a, e) => a + num(e.amount), 0)), row = [pr.reduce((a, r) => a + r.count, 0), sm('netas'), sm('comision'), sm('tips'), sm('total'), reg];
+      row.forEach((v, j) => { T[j] = r2(T[j] + v); }); L.push([ymLabel(ym)].concat(row)); }
+    return { head: ['Mes', 'Servicios', 'Ventas netas', 'Comisión', 'Propinas', 'Total a lashistas', 'Registrado como gasto'], rows: L, total: ['Total 12 meses'].concat(T), fmt: [0, 3, 1, 1, 1, 1, 1], note: 'Termina en el mes elegido arriba. Comisión y propinas salen de las ventas (igual que Nómina); "Registrado como gasto" es lo que ya se anotó como pago en Gastos. Si no coinciden, falta anotar un pago.' }; }
+  if (tab === 'coml') { const pr = Logic.calculatePayroll(c.d.sales, from, to), sm = key => r2(pr.reduce((a, r) => a + num(r[key]), 0)), nt = sm('netas');
+    return { head: ['Lashista', 'Servicios', 'Ventas netas', 'Comisión', '% comisión', 'Propinas', 'Total a pagar'], rows: pr.map(r => [r.name, r.count, r.netas, r.comision, r2(r.pct * 100), r.tips, r.total]),
+      total: ['Total', pr.reduce((a, r) => a + r.count, 0), nt, sm('comision'), nt ? r2(sm('comision') / nt * 100) : 0, sm('tips'), sm('total')], fmt: [0, 3, 1, 1, 2, 1, 1], note: 'Del período elegido arriba (mes, semana, rango o año).' }; }
   if (tab === 'onl') { const L = []; let ym = shiftMonth(FIN.symb(), -9); for (let i = 0; i < 10; i++, ym = shiftMonth(ym, 1)) { const [f, t] = FIN.mr(ym), k = FIN.calc(f, t), w = k.cats.find(x => x.n === 'Tienda web').net; L.push([ymLabel(ym), w, r2(k.netas - w), k.netas ? r2(w / k.netas * 100) : 0]); } return { head: ['Mes', 'Tienda web', 'Salón y otros', '% tienda web'], rows: L, fmt: [0, 1, 1, 2], note: 'La tienda web se captura a mano; si faltan pedidos, esta cifra queda corta.' }; }
   if (tab === 'ant') { const b = FIN.bal(), dep = Store.deposits.filter(x => inRange(x.day, from, to)), cnt = f => dep.filter(f); const S2 = l => r2(l.reduce((a, x) => a + num(x.amount), 0));
     return { head: ['Concepto', 'Cantidad', 'Importe', 'Nota'], rows: [['Depósitos recibidos en el período', dep.length, S2(dep), 'Todos los estados'], ['Depósitos aplicados a ventas', cnt(x => x.outcome && x.outcome !== 'No-show').length, S2(cnt(x => x.outcome && x.outcome !== 'No-show')), 'Ya son venta'], ['Depósitos perdidos (no-show)', cnt(x => x.outcome === 'No-show').length, S2(cnt(x => x.outcome === 'No-show')), 'Se convirtieron en venta'], ['Depósitos disponibles hoy (por aplicar)', b.nDep, b.dep, 'Dinero recibido, aún sin usar'], ['Depósitos por verificar hoy', b.nPen, b.pen, 'Sin confirmar'], ['Pedidos en línea pagados, por entregar hoy', b.nOnl, b.onl, 'Aún no son venta'], ['Notas de insumos por cobrar hoy', b.nNotes, b.porCobrar, 'Enviadas a lashistas'], ['Reembolsos', 0, 0, 'Todavía no se registran']], fmt: [0, 3, 1, 0] }; }
