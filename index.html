@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-14 13:40';
+window.FM_VERSION = '2026-12-15 12:10';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -14699,7 +14699,7 @@ const BI = {
     const s = BI.st; if (!BI.seeRole() || s.loading) return; s.loading = true; if (!quiet && !s.loaded) s.err = '';
     try {
       const { data, error } = await FM.sb.from('fm_booksy_inbox').select('booking_id,payload,payload_hash,status,review_code,review_reason,appointment_id,received_at').eq('status', 'review').order('received_at', { ascending: true }).limit(200);
-      if (error) throw error; s.rows = data || []; s.loaded = true; s.err = '';
+      if (error) throw error; const hoy = BI.today(), all = data || []; s.rows = all.filter(r => !(r.payload && r.payload.date && String(r.payload.date) < hoy)); s.hidden = all.length - s.rows.length; s.loaded = true; s.err = '';   /* las citas de días anteriores ya pasaron: no estorban ni cuentan en el botón */
     } catch (e) { if (!s.loaded) s.err = String(e && e.message || e).slice(0, 200); }
     s.loading = false; BI.paint();
   },
@@ -14754,8 +14754,9 @@ Views.revisar = {
     if (!s.loaded && s.loading) return head('Reservas de Booksy que necesitan una decisión.') + `<div class="loading">Cargando…</div>`;
     if (s.err && !s.loaded) return head('Reservas de Booksy que necesitan una decisión.') + `<div class="rm"><div class="rm-state err"><b>No se pudo leer la bandeja</b><p>${esc(s.err)}</p><button class="btn primary" data-bi-reload>Reintentar</button></div></div>`;
     const flash = s.flash ? `<div class="banner" style="border-color:var(--ok)">${esc(s.flash)}</div>` : '', sum = s.sum ? `<div class="banner" style="border-color:var(--ok)">Última revisión: ${[s.sum.nuevas && `${s.sum.nuevas} nueva${s.sum.nuevas === 1 ? '' : 's'}`, s.sum.actualizadas && `${s.sum.actualizadas} actualizada${s.sum.actualizadas === 1 ? '' : 's'}`, s.sum.ligadas && `${s.sum.ligadas} ya capturada${s.sum.ligadas === 1 ? '' : 's'}`, s.sum.canceladas && `${s.sum.canceladas} cancelada${s.sum.canceladas === 1 ? '' : 's'}`, s.sum.noshow && `${s.sum.noshow} no-show`, s.sum.depositos && `${s.sum.depositos} depósito${s.sum.depositos === 1 ? '' : 's'}`, s.sum.revisar && `${s.sum.revisar} por revisar`, s.sum.errores && `${s.sum.errores} con error (se reintenta)`].filter(Boolean).join(' · ') || 'sin cambios'}.</div>` : '';
-    if (!s.rows.length) return head('Reservas de Booksy que necesitan una decisión.') + flash + sum + `<div class="rm"><div class="rm-state"><b>Nada por revisar</b><p>Las reservas que llegan de Booksy se aplican solas. Si algo no coincide con el catálogo, si hay una clienta parecida o si una cita ya tiene cobro, aparece aquí.</p></div></div>`;
-    return head(`${s.rows.length} cita${s.rows.length === 1 ? '' : 's'} de Booksy esperan una decisión. Lo demás ya se aplicó solo.`) + flash + sum + `<div class="bi-list">${s.rows.map(r => BI.card(r)).join('')}</div>`;
+    const old = s.hidden ? `<p class="formula" style="margin:0 0 12px">${s.hidden} cita${s.hidden === 1 ? '' : 's'} de días anteriores ya no se muestra${s.hidden === 1 ? '' : 'n'} aquí.</p>` : '';
+    if (!s.rows.length) return head('Reservas de Booksy que necesitan una decisión.') + flash + sum + old + `<div class="rm"><div class="rm-state"><b>Nada por revisar</b><p>Las reservas que llegan de Booksy se aplican solas. Si algo no coincide con el catálogo, si hay una clienta parecida o si una cita ya tiene cobro, aparece aquí.</p></div></div>`;
+    return head(`${s.rows.length} cita${s.rows.length === 1 ? '' : 's'} de Booksy esperan una decisión. Lo demás ya se aplicó solo.`) + flash + sum + old + `<div class="bi-list">${s.rows.map(r => BI.card(r)).join('')}</div>`;
   },
   mount() { BI.start(); if (BI.seeRole() && !BI.st.loaded && !BI.st.loading && !BI.st.err) BI.loadReview(false); },
 };
