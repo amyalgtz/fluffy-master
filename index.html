@@ -192,6 +192,9 @@ a.btn{text-decoration:none;color:inherit}
 .phead{font-size:12px;color:var(--muted);font-weight:600}.pline{margin-top:6px}.pline .inp.num{max-width:none}.pline .amt{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
 .pstock{grid-column:1/-1;font-size:12px;margin-top:-2px}
 @media (max-width:640px){.phead{display:none}.pline{grid-template-columns:1fr 1fr}}
+.pdisc{border:1px solid var(--line,#efe4df);border-radius:12px;padding:12px 14px;background:rgba(255,255,255,.5)}.pdisc-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.pdisc-r{display:grid;grid-template-columns:150px 110px 1fr;gap:8px}.pdisc-r .inp.num{max-width:none}.pdisc-t{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px}
+@media (max-width:640px){.pdisc-r{grid-template-columns:1fr 1fr}.pdisc-r .inp:last-child{grid-column:1/-1}}
 @media (max-width:640px){.kpis[style]{grid-template-columns:repeat(2,1fr)!important}}
 .segmented.small{margin:0;align-self:flex-start}.segmented.small button{padding:6px 16px;font-size:13.5px}
 tbody tr.st-pagada td{background:#E3F1E6}tbody tr.st-pagada.click:hover td{background:#D6EBDA}
@@ -1022,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-15 12:10';
+window.FM_VERSION = '2026-12-22 13:10';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -1824,7 +1827,7 @@ Views.dia = {
       const mth = s.method === 'Paquete prepagado' ? 'Paquete prepagado (ya cobrado)' : (s.method || 'Sin registrar');
       return dep ? [{ m: (s.depositMethod || 'Sin registrar') + ' (depósito)', v: dep }, { m: mth, v: tot - dep }] : [{ m: mth, v: tot }]; })().map(x => ({ ...x, t: s.visitOf || s.id })); })
       .concat((Store.packages || []).filter(p => p.day === d).flatMap(p => (p.payments || []).length > 1 ? p.payments.map(q => ({ m: q.method + ' (paquete vendido)', v: num(q.amount) })) : [{ m: p.method + ' (paquete vendido)', v: num(p.total) + num(p.tipTotal) }]))
-      .concat((Store.moves || []).filter(x => x.type === 'Venta en salón' && Dates.fromISO(x.date) === d).flatMap(x => x.payGroup ? (x.payLead ? (x.payments || []).map(q => ({ m: q.method + ' (producto)', v: num(q.amount) })) : []) : [{ m: (x.method || 'Sin registrar') + ' (producto)', v: num(x.qty) * num(x.unitPrice) }]))
+      .concat((Store.moves || []).filter(x => x.type === 'Venta en salón' && Dates.fromISO(x.date) === d).flatMap(x => x.payGroup ? (x.payLead ? (x.payments || []).map(q => ({ m: q.method + ' (producto)', v: num(q.amount) })) : []) : [{ m: (x.method || 'Sin registrar') + ' (producto)', v: r2(num(x.qty) * num(x.unitPrice) + num(x.saleTax)) }]))
       .concat(typeof Orders !== 'undefined' ? (Store.orders || []).filter(o => Orders.isIncome(o) && Orders.incomeDay(o) === d).map(o => ({ m: (o.payMethod || 'PayPal') + ' (pedido en línea)', v: Orders.received(o), t: 'ord' + o.id })) : [])
       .concat((Store.notePayments || []).filter(x => x.day === d).map(x => ({ m: x.method + ' (pago de lashista)', v: num(x.amount) }))).concat(GC_daySales(d)).filter(x => x.v);
     const byM = Logic.groupBy(parts, x => x.m, x => x.v).map(g => ({ ...g, count: new Set(parts.filter(x => x.m === g.key).map((x, i) => x.t || ('u' + i))).size }));
@@ -2914,6 +2917,51 @@ Pdf.invoice = function (n) {
   const h = doc.internal.pageSize.getHeight(); doc.setFontSize(9); doc.text('If you have any questions about this invoice, please contact sales@fluffylashesco.com', w / 2, h - 60, { align: 'center' });
   doc.setFont('helvetica', 'bold'); doc.setTextColor(...ink); doc.text('Thank You For Your Business!', w / 2, h - 44, { align: 'center' });
   Pdf.save(doc, `Invoice_${n.invoice || 'nota'}_${String(n.artistName || '').replace(/\s+/g, '_')}`);
+};
+
+/* Nota de venta de producto (mismo diseño de la nota Fluffy Co.): COD · ITEM · QTY · PRECIO UNIT. · AMOUNT */
+Pdf.print = function (doc) {
+  try {
+    const url = URL.createObjectURL(doc.output('blob')), desk = window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches;
+    if (desk) { const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; f.src = url;
+      f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.open(url, '_blank'); } setTimeout(() => { f.remove(); URL.revokeObjectURL(url); }, 120000); }; document.body.appendChild(f); return; }
+    if (!window.open(url, '_blank')) UI.toast('Permite las ventanas emergentes para imprimir, o usa Descargar nota.', true);
+  } catch (e) { UI.toast('No se pudo preparar la impresión. Usa Descargar nota.', true); }
+};
+Pdf.saleNote = function (n, how) {
+  const doc = Pdf.doc(false);
+  if (!doc || !doc.autoTable) { UI.toast('El generador de PDF no cargó.', true); return; }
+  const w = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), rose = [201, 160, 166], pink = [247, 232, 234], ink = [45, 40, 42], grey = [90, 90, 90], X = 40, R = w - 40;
+  try { if (typeof FM_LOGO_FULL !== 'undefined') doc.addImage(FM_LOGO_FULL, 'PNG', X, 28, 96, 77); } catch (e) {}
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...grey);
+  ['2693 Biscayne Blvd,', 'Miami, FL. 33137', 'Phone: (561) 307 5577', 'www.fluffylashesco.com'].forEach((t, i) => doc.text(t, X + 110, 52 + i * 13));
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(34); doc.setTextColor(...rose); doc.text('INVOICE', R, 66, { align: 'right' });
+  const iso = String(n.date || Dates.toISO(Dates.today())), dstr = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(2, 4)}` : iso;
+  [['DATE:', dstr], ['INVOICE #', ''], ['Customer ID', '']].forEach(([l, v], i) => { const y = 88 + i * 20; doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(...ink); doc.text(l, R - 150, y + 11, { align: 'right' });
+    doc.setDrawColor(...grey); doc.setLineWidth(0.8); doc.rect(R - 140, y, 140, 16); doc.setFont('helvetica', 'normal'); doc.text(v, R - 70, y + 11.5, { align: 'center' }); });
+  doc.setFillColor(...rose); doc.rect(X, 168, 270, 20, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(255, 255, 255); doc.text('BILL TO', X + 135, 182, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(12); doc.setTextColor(...ink); doc.text(String(n.client || '').toUpperCase(), X + 18, 210);
+  const rows = n.lines.map(l => [l.code || '', l.name, String(l.qty), fmt2.format(l.unit), fmt2.format(l.amount)]); while (rows.length < 12) rows.push(['', '', '', '', '']);
+  doc.autoTable({ startY: 230, head: [['COD', 'ITEM & DESCRIPTION', 'QTY', 'UNIT PRICE', 'AMOUNT']], body: rows, theme: 'grid', margin: { left: X, right: 40 },
+    styles: { font: 'helvetica', fontSize: 10, textColor: ink, lineColor: grey, lineWidth: 0.6, cellPadding: { top: 4.5, bottom: 4.5, left: 6, right: 6 }, minCellHeight: 21 },
+    headStyles: { fillColor: rose, textColor: [255, 255, 255], fontStyle: 'normal', halign: 'center' }, didParseCell: d => { if (d.section === 'body') d.cell.styles.fillColor = d.row.index % 2 ? pink : [255, 255, 255]; },
+    columnStyles: { 0: { cellWidth: 84, halign: 'center' }, 2: { cellWidth: 38, halign: 'center' }, 3: { cellWidth: 74, halign: 'right' }, 4: { cellWidth: 78, halign: 'right' } } });
+  let y = doc.lastAutoTable.finalY + 8; const need = Math.max(160, 18 * (1 + (n.discount ? 1 : 0) + (n.taxOn ? 2 : 0)) + (n.taxOn ? 21 : 0) + 34);
+  if (y + need > H - 80) { doc.addPage(); y = 60; }
+  const top = y; let ty = y + 8;
+  const row = (l, v, o = {}) => { doc.setFont('helvetica', o.bold ? 'bold' : 'normal'); doc.setFontSize(o.bold ? 11 : 10.5); doc.setTextColor(...ink); doc.text(l, R - 148, ty + 11, { align: 'right' });
+    if (o.box) { doc.setDrawColor(...grey); doc.setLineWidth(0.8); doc.rect(R - 140, ty, 140, 16); doc.text(v, R - 8, ty + 11.5, { align: 'right' }); } else doc.text(v, R - 8, ty + 11.5, { align: 'right' }); ty += o.box ? 21 : 18; };
+  row('Subtotal', n.subtotal.toFixed(2));
+  if (n.discount) row(n.discount.label + (n.discount.type === 'pct' ? ` (-${n.discount.value}%)` : ''), '-' + n.discount.amount.toFixed(2));
+  if (n.taxOn) { row('Taxable', n.taxable.toFixed(2)); row('Tax rate', (n.taxRate * 100).toFixed(3) + '%', { box: 1 }); row('Tax due', n.tax.toFixed(2)); }
+  doc.setDrawColor(...rose); doc.setLineWidth(1); doc.line(R - 200, ty, R, ty); ty += 6; row('TOTAL Due', n.total.toFixed(2), { bold: 1 });
+  doc.setFillColor(...rose); doc.rect(X, top + 8, 270, 20, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(255, 255, 255); doc.text('OTHER COMMENTS', X + 135, top + 22, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(...ink); if (n.comments) doc.text(doc.splitTextToSize(String(n.comments), 250), X + 14, top + 46);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12); const py = top + 92; ['CashApp', '$FLUFFYLASHESMIAMI', 'Zelle', 'sales@fluffylashesco.com'].forEach((t, i) => doc.text(t, X + 135, py + i * 15, { align: 'center' }));
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(...ink); doc.text('If you have any questions about this invoice, please contact', w / 2, H - 56, { align: 'center' }); doc.text('sales@fluffylashesco.com', w / 2, H - 43, { align: 'center' });
+  doc.setFont('helvetica', 'bolditalic'); doc.setFontSize(11.5); doc.text('Thank You For Your Business!', w / 2, H - 26, { align: 'center' });
+  if (how === 'print') return Pdf.print(doc);
+  Pdf.save(doc, `Nota_${String(n.client || 'venta').replace(/[^\wÁÉÍÓÚÑáéíóúñ]+/g, '_')}`);
 };
 
 function noteEditor(n) {
@@ -4956,14 +5004,14 @@ const Summary = {
     const bySvc = Logic.groupBy(sales, s => s.service, s => s.price).map(x => ({ ...x, netas: r2(sales.filter(s => s.service === x.key).reduce((a, s) => a + s.price - s.discount, 0)) })).sort((a, b) => b.count - a.count);
     const byArt = Logic.calculatePayroll(sales, from, to);
     const pkgs = (Store.packages || []).filter(p => inR(p.day)).map(p => ({ pays: p.payments || [], client: title(((p.first || '') + ' ' + (p.last || '')).trim()), what: `${p.serviceName} × ${p.sessions}`, amount: r2(num(p.total) + num(p.tipTotal)), method: p.method, txn: p.txn || '' }));
-    const prods = (Store.moves || []).filter(m => m.type === 'Venta en salón' && inR(Dates.fromISO(m.date))).map(m => ({ date: Dates.fromISO(m.date), name: m.name || m.code, qty: num(m.qty), amount: r2(num(m.qty) * num(m.unitPrice)), method: m.method || 'Sin registrar', txn: m.txn || '', client: m.client || '', pays: m.payGroup ? (m.payLead ? m.payments || [] : []) : null }));
+    const prods = (Store.moves || []).filter(m => m.type === 'Venta en salón' && inR(Dates.fromISO(m.date))).map(m => ({ date: Dates.fromISO(m.date), name: m.name || m.code, qty: num(m.qty), amount: r2(num(m.qty) * num(m.unitPrice)), rcv: r2(num(m.qty) * num(m.unitPrice) + num(m.saleTax)), method: m.method || 'Sin registrar', txn: m.txn || '', client: m.client || '', pays: m.payGroup ? (m.payLead ? m.payments || [] : []) : null }));
     const pays = Store.notePayments.filter(p => inR(p.day)).map(p => ({ date: p.day, artist: p.artistName, invoice: p.invoice, amount: num(p.amount), method: p.method, txn: p.txn || '' }));
     const parts = [];
     sales.forEach(s => { if (s.method === 'Paquete prepagado' || s.payGroup) return; const tot = r2(s.price - s.discount + s.tip), dep = Math.min(s.depositAmount || 0, tot);
       if (dep) parts.push({ m: (s.depositMethod || 'Sin registrar'), k: 'Depósitos aplicados', v: dep });
       if ((s.payments || []).length > 1) { s.payments.forEach(p => parts.push({ m: p.method, k: 'Servicios', v: r2(num(p.amount)) })); return; } if (tot - dep) parts.push({ m: s.method || 'Sin registrar', k: 'Servicios', v: r2(tot - dep) }); });
     pkgs.forEach(p => (p.pays && p.pays.length > 1 ? p.pays.forEach(q => parts.push({ m: q.method, k: 'Paquetes', v: num(q.amount) })) : parts.push({ m: p.method, k: 'Paquetes', v: p.amount })));
-    prods.forEach(p => (p.pays ? p.pays.forEach(q => parts.push({ m: q.method, k: 'Productos', v: num(q.amount) })) : parts.push({ m: p.method, k: 'Productos', v: p.amount })));
+    prods.forEach(p => (p.pays ? p.pays.forEach(q => parts.push({ m: q.method, k: 'Productos', v: num(q.amount) })) : parts.push({ m: p.method, k: 'Productos', v: p.rcv != null ? p.rcv : p.amount })));
     pays.forEach(p => parts.push({ m: p.method, k: 'Pagos de lashistas', v: p.amount }));
     const onl = typeof Orders !== 'undefined' ? (Store.orders || []).filter(o => Orders.isIncome(o) && inR(Orders.incomeDay(o))).map(o => ({ date: Orders.incomeDay(o), number: o.number, client: (o.customer || {}).name || '', amount: Orders.received(o), method: o.payMethod || 'PayPal', fees: !!o.fees })) : [];
     onl.forEach(o => parts.push({ m: o.method, k: 'Pedidos en línea', v: o.amount }));
@@ -5147,7 +5195,28 @@ Views.nueva.mount = function (root) {
 /* ---------- venta de producto ---------- */
 const ProdSale = {
   st: null,
-  blank() { return { date: Dates.toISO(Dates.today()), client: '', buyerType: 'Público', method: '', txn: '', lines: [{ code: '', qty: 1, price: '' }] }; },
+  blank() { return { date: Dates.toISO(Dates.today()), client: '', buyerType: 'Público', method: '', txn: '', lines: [{ code: '', qty: 1, price: '' }], disc: { type: 'pct', value: '', label: '' }, tax: false, note: '' }; },
+  /* Descuento y tax: el descuento baja el precio de cada línea (se reparte proporcional) y el tax es aparte.
+     Así las ventas del día y los reportes ya cuentan el precio con descuento y sin tax. */
+  calc(st) {
+    st = st || this.st; const rate = num(Store.config.taxRate) || 0.07, d = st.disc || {}, ls = st.lines.filter(l => l.code);
+    const gross = ls.map(l => r2(num(l.qty) * num(l.price))), G = r2(gross.reduce((t, x) => t + x, 0)), v = num(d.value);
+    const discAmt = v > 0 ? (d.type === 'amt' ? Math.min(r2(v), G) : r2(G * Math.min(v, 100) / 100)) : 0;
+    const share = (tot, base, k, acc) => k === base.length - 1 ? r2(tot - acc) : r2(tot * (base[k] || 0) / (base.reduce((t, x) => t + x, 0) || 1));
+    let acc = 0; const disc = gross.map((g, k) => { const x = share(discAmt, gross, k, acc); acc = r2(acc + x); return x; });
+    const net = gross.map((g, k) => r2(g - disc[k])), N = r2(net.reduce((t, x) => t + x, 0)), taxAmt = st.tax ? r2(N * rate) : 0;
+    acc = 0; const tx = net.map((g, k) => { const x = share(taxAmt, net, k, acc); acc = r2(acc + x); return x; });
+    return { rate, gross: G, discAmt, net: N, taxAmt, total: r2(N + taxAmt), lines: ls.map((l, k) => ({ l, gross: gross[k], disc: disc[k], net: net[k], tax: tx[k] })) };
+  },
+  /* datos de la nota (lo que se imprime o descarga) */
+  noteData(st) {
+    st = st || this.st; const c = this.calc(st), d = st.disc || {}, nm = x => (Store.product(x) || {}).name || x;
+    return { date: st.date, client: String(st.client || '').trim(), method: st.method || '',
+      lines: c.lines.map(x => ({ code: x.l.code, name: nm(x.l.code), qty: num(x.l.qty), unit: r2(x.l.price), amount: x.gross })),
+      subtotal: c.gross, discount: c.discAmt > 0 ? { amount: c.discAmt, type: d.type === 'amt' ? 'amt' : 'pct', value: num(d.value), label: String(d.label || '').trim() || 'Discount' } : null,
+      taxable: c.net, taxRate: c.rate, taxOn: !!st.tax, tax: c.taxAmt, total: c.total,
+      comments: String(st.note || '').trim() || (st.buyerType === 'Estudiante' ? 'STUDENT PRICE' : '') };
+  },
   html() {
     const st = this.st || (this.st = this.blank()), stock = Store.stock(), prods = Store.config.products.filter(p => p.active !== false);
     const line = (l, k) => { const s = stock.get(l.code) || { salon: 0 };
@@ -5161,6 +5230,11 @@ const ProdSale = {
         <label class="field full">Tipo de cliente<div class="segmented small" data-btype>${['Público', 'Estudiante'].map(t => `<button type="button" class="${(st.buyerType || 'Público') === t ? 'on' : ''}" data-bt="${t}">${t}</button>`).join('')}</div></label>
         <div class="full"><div class="phead"><span>Producto</span><span>Cant.</span><span>Precio</span><span>Monto</span><span></span></div><div data-plines>${st.lines.map(line).join('')}</div>
           <button type="button" class="btn sm" data-padd style="margin-top:8px">${ic('plus')}Agregar producto</button></div>
+        <div class="full pdisc" data-pdisc><div class="pdisc-h"><b>Descuento</b><button type="button" class="btn sm" data-pstud>Precio estudiante −10%</button></div>
+          <div class="pdisc-r"><select class="inp" data-d="type" aria-label="Tipo de descuento"><option value="pct" ${st.disc.type !== 'amt' ? 'selected' : ''}>% porcentaje</option><option value="amt" ${st.disc.type === 'amt' ? 'selected' : ''}>$ monto</option></select>
+            <input class="inp num" type="number" min="0" step="0.01" data-d="value" value="${esc(st.disc.value)}" placeholder="0" aria-label="Valor del descuento"><input class="inp" data-d="label" value="${esc(st.disc.label)}" placeholder="Nombre en la nota (ej. Student discount)" aria-label="Nombre del descuento" autocomplete="off"></div>
+          <label class="pdisc-t"><input type="checkbox" data-d="tax" ${st.tax ? 'checked' : ''}> Cobrar tax ${pct(num(Store.config.taxRate) || 0.07)} (suma al total y sale en la nota)</label>
+          <label class="field" style="margin-top:8px">Comentario en la nota (opcional)<input data-d="note" value="${esc(st.note)}" placeholder="${st.buyerType === 'Estudiante' ? 'STUDENT PRICE' : 'Ej. precio especial'}" autocomplete="off"></label></div>
         <label class="field">Método de pago<select name="method"><option value="">Elige método</option>${payMethods().map(m => `<option ${st.method === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
         <label class="field">TXN:<input name="txn" value="${esc(st.txn)}" placeholder="Número de transacción" autocomplete="off"></label>
         <p class="err full" data-perr style="color:var(--bad);font-size:13px;font-weight:600;margin:0"></p>
@@ -5168,13 +5242,30 @@ const ProdSale = {
       </form><aside class="receipt" data-preceipt>${this.receipt()}</aside></div>`;
   },
   receipt() {
-    const st = this.st, lines = st.lines.filter(l => l.code), name = c => (Store.product(c) || {}).name || c, tot = r2(lines.reduce((t, l) => t + num(l.qty) * num(l.price), 0));
-    return `<h3>Resumen</h3>${lines.length ? lines.map(l => `<div class="rline"><span>${esc(name(l.code))} × ${intf(num(l.qty))}</span><span>${money(r2(num(l.qty) * num(l.price)), 1)}</span></div>`).join('') : '<p class="mutedc">Elige los productos.</p>'}
-      <div class="rline total big"><span>Total a cobrar</span><span>${money(tot, 1)}</span></div><p class="formula">Sale del inventario del salón y suma a la venta del día.</p>`;
+    const st = this.st, c = this.calc(st), name = x => (Store.product(x) || {}).name || x, d = st.disc || {}, lab = String(d.label || '').trim() || 'Descuento';
+    return `<h3>Resumen</h3>${c.lines.length ? c.lines.map(x => `<div class="rline"><span>${esc(name(x.l.code))} × ${intf(num(x.l.qty))}</span><span>${money(x.gross, 1)}</span></div>`).join('') : '<p class="mutedc">Elige los productos.</p>'}
+      ${c.discAmt > 0 || c.taxAmt > 0 ? `<div class="rline"><span>Subtotal</span><span>${money(c.gross, 1)}</span></div>` : ''}
+      ${c.discAmt > 0 ? `<div class="rline"><span>${esc(lab)}${d.type !== 'amt' ? ' (' + num(d.value) + '%)' : ''}</span><span>−${money(c.discAmt, 1)}</span></div>` : ''}
+      ${c.taxAmt > 0 ? `<div class="rline"><span>Tax ${pct(c.rate)}</span><span>${money(c.taxAmt, 1)}</span></div>` : ''}
+      <div class="rline total big"><span>Total a cobrar</span><span>${money(c.total, 1)}</span></div><p class="formula">Sale del inventario del salón y suma a la venta del día${c.taxAmt > 0 ? ' (el tax no cuenta como venta)' : ''}.</p>
+      <div class="chips no-print" style="margin-top:10px"><button type="button" class="btn sm" data-pnote="pdf" ${c.lines.length ? '' : 'disabled'}>${ic('dl')}Descargar nota</button><button type="button" class="btn sm" data-pnote="print" ${c.lines.length ? '' : 'disabled'}>Imprimir nota</button></div>`;
+  },
+  /* nota: descargar PDF o imprimir (sirve antes de guardar y justo después) */
+  note(st, how) { const nd = this.noteData(st); if (!nd.lines.length) { UI.toast('Elige al menos un producto para hacer la nota.', true); return; } Pdf.saleNote(nd, how); },
+  saved(nd) {
+    UI.modal(`<h3>Venta guardada</h3><p style="color:var(--muted);margin:0 0 12px">${esc(nd.client || 'Sin nombre')} · total ${money(nd.total, 1)}. ¿Quieres la nota?</p>
+      <div class="acts"><button class="btn" data-x="pdf">${ic('dl')}Descargar nota</button><button class="btn" data-x="print">Imprimir nota</button><button class="btn primary" data-x="c">Listo</button></div>`, m => {
+      $('[data-x=c]', m).onclick = UI.close; $('[data-x=pdf]', m).onclick = () => Pdf.saleNote(nd, 'pdf'); $('[data-x=print]', m).onclick = () => Pdf.saleNote(nd, 'print'); });
   },
   mount(root) {
     const st = this.st, form = $('[data-pform]', root), err = $('[data-perr]', root);
-    const repaint = () => { $('[data-preceipt]', root).innerHTML = this.receipt(); $$('[data-pl]', root).forEach(el => { const l = st.lines[+el.dataset.pl]; $('.amt', el).textContent = money(r2(num(l.qty) * num(l.price)), 1); }); };
+    const bindNote = () => $$('[data-pnote]', root).forEach(b => b.onclick = () => this.note(st, b.dataset.pnote));
+    const repaint = () => { $('[data-preceipt]', root).innerHTML = this.receipt(); bindNote(); $$('[data-pl]', root).forEach(el => { const l = st.lines[+el.dataset.pl]; $('.amt', el).textContent = money(r2(num(l.qty) * num(l.price)), 1); }); };
+    bindNote();
+    const dbox = $('[data-pdisc]', root);
+    const onD = e => { const k = e.target.dataset.d; if (!k) return; if (k === 'tax') st.tax = e.target.checked; else if (k === 'note') st.note = e.target.value; else st.disc[k] = e.target.value; UI.formDirty = true; repaint(); };
+    dbox.addEventListener('input', onD); dbox.addEventListener('change', onD);
+    $('[data-pstud]', root).onclick = () => { st.disc = { type: 'pct', value: 10, label: 'Student discount' }; st.buyerType = 'Estudiante'; UI.formDirty = true; UI.render(); };
     form.addEventListener('input', e => { const n = e.target.name; if (n && n in st) { st[n] = e.target.value; UI.formDirty = true; } });
     const lines = $('[data-plines]', root);
     lines.addEventListener('change', e => { const el = e.target.closest('[data-pl]'), k = e.target.dataset.p; if (!el || !k || k === 'rm') return; const l = st.lines[+el.dataset.pl]; l[k] = e.target.value; UI.formDirty = true;
@@ -5192,12 +5283,17 @@ const ProdSale = {
       if (ls.some(l => l.price === '' || num(l.price) < 0)) return (err.textContent = 'Escribe el precio de cada producto.');
       if (!st.method) return (err.textContent = 'Elige el método de pago.');
       if (!Dates.fromISO(st.date)) return (err.textContent = 'Escribe la fecha.');
+      if (num(st.disc.value) < 0 || (st.disc.type !== 'amt' && num(st.disc.value) > 100)) return (err.textContent = 'El descuento no es válido (el porcentaje va de 0 a 100).');
+      if (st.disc.type === 'amt' && num(st.disc.value) > this.calc(st).gross + 0.005) return (err.textContent = 'El descuento no puede ser mayor al total.');
       const short = ls.filter(l => num(l.qty) > (stock.get(l.code) || { salon: 0 }).salon);
       if (short.length && !form._ok) { form._ok = true; return (err.textContent = `En el sistema no alcanza la existencia de ${short.map(l => l.code).join(', ')} en el salón. Si sí lo tienes, toca Guardar otra vez; el inventario quedará en negativo hasta registrar la entrada o el conteo.`); }
       const b = $('[type=submit]', form); b.disabled = true; b.textContent = 'Guardando…';
       try {
-        for (const l of ls) { const p = Store.product(l.code); await Store.saveMove({ type: 'Venta en salón', code: l.code, name: p ? p.name : l.code, date: st.date, qty: num(l.qty), from: 'salon', to: null, unitPrice: r2(l.price), client: st.client.trim(), buyerType: st.buyerType || 'Público', method: st.method, txn: st.txn.trim(), byName: Mode.who(), notes: '' }); }
-        this.st = { ...this.blank(), date: st.date, buyerType: st.buyerType }; UI.formDirty = false; UI.toast('Venta de producto guardada'); UI.render();
+        const cc = this.calc(st), nd = this.noteData(st), saleId = 's' + Date.now().toString(36), withDisc = cc.discAmt > 0;
+        for (const x of cc.lines) { const l = x.l, p = Store.product(l.code), q = num(l.qty);
+          await Store.saveMove({ type: 'Venta en salón', code: l.code, name: p ? p.name : l.code, date: st.date, qty: q, from: 'salon', to: null, unitPrice: withDisc ? Math.round(x.net / q * 10000) / 10000 : r2(l.price), client: st.client.trim(), buyerType: st.buyerType || 'Público', method: st.method, txn: st.txn.trim(), byName: Mode.who(), notes: '',
+            ...(withDisc ? { listPrice: r2(l.price), discAmt: x.disc, discLabel: nd.discount.label } : {}), ...(x.tax > 0 ? { saleTax: x.tax } : {}), saleId }); }
+        this.st = { ...this.blank(), date: st.date, buyerType: st.buyerType }; UI.formDirty = false; UI.toast('Venta de producto guardada'); UI.render(); this.saved(nd);
       } catch (er) { b.disabled = false; b.textContent = 'Guardar venta de producto'; err.textContent = 'No se pudo guardar: ' + (er.message || er.code); }
     };
   },
@@ -6810,7 +6906,7 @@ const SplitPay = {
 /* ---------- Producto ---------- */
 {
   const H = ProdSale.html, M = ProdSale.mount;
-  const total = () => r2((ProdSale.st.lines || []).filter(l => l.code).reduce((t, l) => t + num(l.qty) * num(l.price), 0));
+  const total = () => ProdSale.calc(ProdSale.st).total;
   ProdSale.html = function () { const h = H.call(this); return h.replace(/(<label class="field">TXN:<input name="txn"[^>]*><\/label>)/, '$1' + SplitPay.html(this.st)); };
   ProdSale.mount = function (root) {
     M.call(this, root);
@@ -6950,7 +7046,7 @@ const CashLog = {
     const mv = (Store.moves || []).filter(m => m.type === 'Venta en salón' && m.date === iso);
     mv.forEach(m => {
       if (m.payGroup && !m.payLead) return;
-      const grp = m.payGroup ? mv.filter(x => x.payGroup === m.payGroup) : [m], tot = r2(grp.reduce((t, x) => t + num(x.qty) * num(x.unitPrice), 0));
+      const grp = m.payGroup ? mv.filter(x => x.payGroup === m.payGroup) : [m], tot = r2(grp.reduce((t, x) => t + num(x.qty) * num(x.unitPrice) + num(x.saleTax), 0));
       const cash = m.payGroup ? cashOf(m.payments) : isCash(m.method) ? tot : 0;
       if (cash > 0) out.push({ ts: m.createdAt || '', kind: 'Producto', who: m.client || 'Clienta', detail: grp.map(x => `${x.name || x.code} × ${num(x.qty)}`).join(', '), total: tot, amount: cash, note: m.payGroup ? 'parte en efectivo de un pago dividido' : '', by: m.byName || '' });
     });
@@ -7062,7 +7158,7 @@ CashLog.entries = function (day) {
   const mv = (Store.moves || []).filter(m => m.type === 'Venta en salón' && (m.createdAt ? locISO(m.createdAt) === iso : m.date === iso));
   mv.forEach(m => {
     if (m.payGroup && !m.payLead) return;
-    const grp = m.payGroup ? mv.filter(x => x.payGroup === m.payGroup) : [m], tot = r2(grp.reduce((t, x) => t + num(x.qty) * num(x.unitPrice), 0));
+    const grp = m.payGroup ? mv.filter(x => x.payGroup === m.payGroup) : [m], tot = r2(grp.reduce((t, x) => t + num(x.qty) * num(x.unitPrice) + num(x.saleTax), 0));
     const cash = m.payGroup ? cashOf(m.payments) : isCash(m.method) ? tot : 0;
     if (cash > 0) out.push({ ts: m.createdAt || '', kind: 'Producto', who: m.client || 'Clienta', detail: grp.map(x => `${x.name || x.code} × ${num(x.qty)}`).join(', '), total: tot, amount: cash, late: late(Dates.fromISO(m.date)), note: m.payGroup ? 'parte en efectivo de un pago dividido' : '', by: m.byName || '' });
   });
@@ -8312,7 +8408,7 @@ const NoMethod = {
       if (!split && !String(s.method || '').trim() && r2(tot - dep) > 0) out.push({ kind: 'Servicio', key: 'sale:' + s.id, s, who: client(s) || 'Sin nombre', detail: `${s.service} · ${s.artistName}`, amount: r2(tot - dep), time: s.createdAt, by: s.cashierName || '' });
       if (dep > 0 && !String(s.depositMethod || '').trim()) out.push({ kind: 'Depósito aplicado', key: 'dep:' + s.id, s, dep: s.depositId, who: client(s) || 'Sin nombre', detail: `depósito usado en ${s.service}`, amount: dep, time: s.createdAt, by: s.cashierName || '' });
     });
-    (Store.moves || []).filter(x => x.type === 'Venta en salón' && x.date === iso && !x.payGroup && !String(x.method || '').trim()).forEach(x => out.push({ kind: 'Producto', key: 'move:' + x.id, x, who: x.client || 'Clienta', detail: `${x.name || x.code} × ${num(x.qty)}`, amount: r2(num(x.qty) * num(x.unitPrice)), time: x.createdAt, by: x.byName || '' }));
+    (Store.moves || []).filter(x => x.type === 'Venta en salón' && x.date === iso && !x.payGroup && !String(x.method || '').trim()).forEach(x => out.push({ kind: 'Producto', key: 'move:' + x.id, x, who: x.client || 'Clienta', detail: `${x.name || x.code} × ${num(x.qty)}`, amount: r2(num(x.qty) * num(x.unitPrice) + num(x.saleTax)), time: x.createdAt, by: x.byName || '' }));
     (Store.packages || []).filter(p => p.day === day && !(p.payments || []).length && !String(p.method || '').trim()).forEach(p => out.push({ kind: 'Paquete', key: 'pkg:' + p.id, p, who: title(((p.first || '') + ' ' + (p.last || '')).trim()), detail: `${p.serviceName} × ${p.sessions}`, amount: r2(num(p.total) + num(p.tipTotal)), time: p.createdAt, by: p.createdByName || '' }));
     (Store.notePayments || []).filter(p => p.day === day && !String(p.method || '').trim()).forEach(p => out.push({ kind: 'Pago de lashista', key: 'np:' + p.id, np: p, who: p.artistName, detail: `nota de insumos #${p.invoice}`, amount: num(p.amount), time: p.createdAt, by: p.byName || '' }));
     return out.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
