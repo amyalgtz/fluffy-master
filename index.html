@@ -1025,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-22 13:10';
+window.FM_VERSION = '2026-12-24 14:30';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -11348,6 +11348,7 @@ LashPay.mount = function (root) { $$('[data-ctipo]', root).forEach(b => b.onclic
    ========================================================= */
 const PI = {
   adm: () => !Mode.reception && Store.writable() && (typeof CL === 'undefined' || CL.admin()),
+  dep: () => Store.writable(),   /* anular, restaurar y eliminar depósitos: administración y recepción (queda en la bitácora con su nombre) */
   when: ts => new Date(ts).toLocaleString('es-MX', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }),
   async log(entry) { try { if (typeof Audit !== 'undefined') await Audit.log({ byName: Mode.who(), ...entry }); } catch (e) { /* la bitácora no debe impedir la corrección */ } },
   /* ---------------- CLIENTAS ---------------- */
@@ -11412,6 +11413,7 @@ const PI = {
   askAnnul(d) {
     const L = PI.links(d), cash = isCash(d.method), day = locISO(depAt(d)), dayN = Dates.fromISO(day), closed = cash && dayN != null && Cortes.list(dayN, dayN).length > 0;
     if (d.outcome || L.ventas.length) { UI.toast(d.outcome ? 'Este depósito ya se usó o se devolvió: corrígelo desde la venta o la devolución.' : 'Este depósito está ligado a una venta: corrígelo desde esa venta.', true); return; }
+    if (closed && Mode.reception) { UI.toast(`El corte del ${Dates.fmt(dayN, { day: 'numeric', month: 'short' })} ya está guardado. Pídele a administración que anule este depósito.`, true); return; }
     DP.layer(`<h3>Anular depósito</h3><p style="margin:0 0 10px">${DP.sum(d)}</p>
       <label class="field" style="margin-bottom:6px"><span>¿Por qué se anula?</span></label>
       <label class="check" style="display:flex;gap:8px;margin:4px 0"><input type="radio" name="pi-why" value="error" checked> <span><b>Se registró por error o está duplicado</b> (no entró ese dinero, o se contó dos veces)</span></label>
@@ -11439,7 +11441,7 @@ const PI = {
   depDetail(d) {
     const m = $('.modal'), acts = m && $('.acts', m); if (!m || !acts) return; const p = m.querySelector('p');
     if (d.annulled && p) p.insertAdjacentHTML('afterend', `<div class="banner" style="margin:0 0 12px;border-color:var(--bad)"><b>Depósito anulado</b> por ${esc(d.annulledByName || '—')} el ${esc(d.annulledAt ? PI.when(d.annulledAt) : '—')}.<br>Motivo: ${esc(d.annulReason || '—')}. No cuenta en el corte ni en la cita.</div>`);
-    if (!PI.adm()) return;
+    if (!PI.dep()) return;
     if (d.annulled) { acts.insertAdjacentHTML('afterbegin', '<button class="btn" data-pi="dres">Restaurar depósito</button>'); $('[data-pi=dres]', m).onclick = async () => { try { await Store.saveDeposit({ status: (d.annulPrev && d.annulPrev.status) || 'Verificado', annulled: false, annulReason: '', _event: 'Se restauró un depósito anulado' }, d.id); await PI.log({ entity: 'DEPÓSITO', entityId: d.id, entityLabel: depClient(d), action: 'RESTAURAR', before: { status: 'Rechazado (anulado)' }, after: { status: (d.annulPrev && d.annulPrev.status) || 'Verificado' } }); UI.close(); UI.toast('Depósito restaurado'); } catch (e) { UI.toast('No se pudo guardar', true); } }; }
     if (!d.outcome && d.status !== 'Rechazado') { const c = $('[data-x=c]', m); const b = document.createElement('button'); b.className = 'btn'; b.dataset.pi = 'anular'; b.textContent = 'Anular…'; b.style.color = 'var(--bad)'; acts.insertBefore(b, c || null); b.onclick = () => PI.askAnnul(d); }
     if (PI.safeToDelete(d)) { const c = $('[data-x=c]', m); const b = document.createElement('button'); b.className = 'btn'; b.dataset.pi = 'eliminar'; b.textContent = 'Eliminar…'; b.style.color = 'var(--bad)'; acts.insertBefore(b, c || null); b.onclick = () => PI.askDelDeposit(d); }
@@ -14804,9 +14806,15 @@ const BI = {
     if (UI.route === 'revisar' && !$('#overlay').innerHTML && !(document.activeElement && document.activeElement.matches && document.activeElement.matches('select,input'))) UI.render();
   },
   pill() {
-    let p = document.getElementById('bi-pill'); const n = BI.st.rows.length, show = BI.seeRole() && n > 0 && UI.route !== 'revisar';
-    if (!p) { if (!show) return; p = document.createElement('button'); p.id = 'bi-pill'; p.type = 'button'; p.className = 'bi-pill'; p.addEventListener('click', () => UI.go('revisar')); document.body.appendChild(p); }
-    p.hidden = !show; p.innerHTML = `${ic('bi')}<span>${n} cita${n === 1 ? '' : 's'} de Booksy por revisar</span>`;
+    let p = document.getElementById('bi-pill'); const n = BI.st.rows.length, KX = 'bi-pill-x';
+    let gone = 0; try { gone = +sessionStorage.getItem(KX) || 0; if (gone && n < gone) { gone = n; sessionStorage.setItem(KX, String(n)); } } catch (e) { /* sin almacenamiento: el aviso solo vuelve al recargar */ }
+    const show = BI.seeRole() && n > 0 && UI.route !== 'revisar' && n > gone;   /* la X lo quita hasta que llegue una cita nueva o se vuelva a abrir la app */
+    if (!p) { if (!show) return; p = document.createElement('div'); p.id = 'bi-pill'; p.className = 'bi-pill';
+      p.innerHTML = '<button type="button" class="bi-pill-go"></button><button type="button" class="bi-pill-x" aria-label="Quitar este aviso" title="Quitar este aviso">×</button>';
+      p.querySelector('.bi-pill-go').addEventListener('click', () => UI.go('revisar'));
+      p.querySelector('.bi-pill-x').addEventListener('click', e => { e.stopPropagation(); try { sessionStorage.setItem(KX, String(BI.st.rows.length)); } catch (x) { /* nada */ } BI.pill(); });
+      document.body.appendChild(p); }
+    p.hidden = !show; p.querySelector('.bi-pill-go').innerHTML = `${ic('bi')}<span>${n} cita${n === 1 ? '' : 's'} de Booksy por revisar</span>`;
   },
   start() {
     if (BI.st.started || !BI.seeRole()) return; BI.st.started = true;
@@ -14932,7 +14940,9 @@ try { if (typeof UI2 !== 'undefined') { UI2.NAVIC.revisar = ICON.bi; ['admin', '
   const st = document.createElement('style'); st.id = 'bi-css';
   st.textContent = `
 .bi-pill svg,.bi-card svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.bi-pill{position:fixed;right:18px;bottom:20px;z-index:60;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--warn);background:var(--bg);color:var(--warn);border-radius:999px;padding:10px 16px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;box-shadow:0 8px 24px rgba(46,27,32,.22)}
+.bi-pill{position:fixed;right:18px;bottom:20px;z-index:60;display:inline-flex;align-items:center;border:1px solid var(--warn);background:var(--bg);color:var(--warn);border-radius:999px;padding:0;font:inherit;font-weight:700;font-size:14px;box-shadow:0 8px 24px rgba(46,27,32,.22)}
+.bi-pill button{font:inherit;font-weight:inherit;color:inherit;background:none;border:0;cursor:pointer}.bi-pill-go{display:inline-flex;align-items:center;gap:8px;padding:10px 6px 10px 16px;flex:1;justify-content:center}
+.bi-pill-x{width:38px;height:38px;margin-right:3px;border-radius:50%;font-size:28px!important;line-height:1;display:grid;place-items:center;opacity:.8;padding:0 0 3px}.bi-pill-x:hover{opacity:1;background:rgba(0,0,0,.06)}
 .bi-pill[hidden]{display:none}
 .bi-pill:hover{border-color:var(--bad);color:var(--bad)}
 .bi-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start;margin-top:12px}
