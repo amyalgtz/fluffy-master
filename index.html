@@ -288,7 +288,7 @@ tbody tr.pe-ch td{background:#FFF7DB}@media (prefers-color-scheme:dark){:root:no
 .calb.paid{background:#DCEFD9;border-left-color:#2E7D4F}.calb.noshow{background:#FFF1C9;border-left-color:#C9A227}.calb.cancel{background:var(--sand-soft);opacity:.6;text-decoration:line-through}.calb.walk{background:#D6E3F3;border-left-color:#4A78B5}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .calb.paid{background:#1F3326}:root:not([data-theme="light"]) .calb.noshow{background:#3A3220}:root:not([data-theme="light"]) .calb.walk{background:#1E2A3A}}
 :root[data-theme="dark"] .calb.paid{background:#1F3326}:root[data-theme="dark"] .calb.noshow{background:#3A3220}:root[data-theme="dark"] .calb.walk{background:#1E2A3A}
-.ci{font-style:normal;font-size:10px;font-weight:800;border-radius:99px;padding:0 5px;margin-left:3px;vertical-align:1px}.ci.ok{background:#2E7D4F;color:#fff}.ci.dep{background:var(--gold);color:#3A2A2E}.ci.ns{background:#C9A227;color:#fff}
+.ci{font-style:normal;font-size:10px;font-weight:800;border-radius:99px;padding:0 5px;margin-left:3px;vertical-align:1px}.ci.ok{background:#2E7D4F;color:#fff}.ci.dep{background:var(--gold);color:#3A2A2E}.ci.ns{background:#C9A227;color:#fff}.ci.rep{background:#B3382C;color:#fff}
 .calnow{position:absolute;left:62px;right:0;border-top:2px solid #D23A57;z-index:4;pointer-events:none}.calnow::before{content:"";position:absolute;left:-5px;top:-6px;width:10px;height:10px;border-radius:50%;background:#D23A57}
 .calempty{grid-column:2/-1;padding:40px;text-align:center;display:flex;flex-direction:column;gap:6px}
 .caljump{display:none}
@@ -1025,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-24 14:30';
+window.FM_VERSION = '2026-12-29 13:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -4226,7 +4226,7 @@ function apptForm(a, preset) {
     $$('[data-wk]', m).forEach(b => b.onclick = () => { $('[data-a=date]', m).value = Dates.toISO(Dates.today() + 7 * +b.dataset.wk); $$('[data-wk]', m).forEach(x => x.classList.toggle('on', x === b)); });
     if (preset && preset._focusDate) setTimeout(() => $('[data-a=date]', m).focus(), 0);
     $('[data-x=no]', m).onclick = UI.close;
-    let okChg = '';
+    let okChg = '', okDup = '';
     $('[data-x=ok]', m).onclick = async () => {
       const v = k => $(`[data-a="${k}"]`, m).value.trim(), err = $('[data-aerr]', m);
       if (!Dates.fromISO(v('date'))) { err.textContent = 'Escribe la fecha.'; return; }
@@ -4239,6 +4239,8 @@ function apptForm(a, preset) {
       const art = Store.config.artists.find(x => x.id === v('artistId')), svc = Store.config.services.find(x => x.id === v('serviceId'));
       const adErr = AddOns.validate(addons); if (adErr) { err.textContent = adErr; return; }
       const data = { addons: AddOns.clean(addons), date: v('date'), time: v('time'), first: v('first'), last: v('last'), phone: v('phone'), email: v('email').toLowerCase(), artistId: art.id, artistName: art.name, serviceId: svc.id, serviceName: svc.name, price: svc.price, notes: v('notes'), fixOfArtistId: isFixSvc(svc.id) ? v('fixOfArtistId') : '', fixOfArtistName: isFixSvc(svc.id) ? ((Store.config.artists.find(x => x.id === v('fixOfArtistId')) || {}).name || '') : '' };
+      if (!a) { const tw = Store.appointments.filter(x => x.kind !== 'bloqueo' && x.status !== 'Cancelada' && x.date === data.date && sameApptClient(x, data.first, data.last)), kx = tw.map(x => x.id).join(',');
+        if (tw.length && okDup !== kx) { okDup = kx; err.textContent = `${data.first} ya tiene ${tw.length === 1 ? 'una cita' : tw.length + ' citas'} ese día (${tw.map(x => (typeof BI !== 'undefined' ? BI.t12(x.time) : x.time) + (x.artistName ? ' con ' + x.artistName : '') + (x.booksy ? ', de Booksy' : '')).join('; ')}). Si es una visita distinta, pulsa Guardar otra vez; si no, ábrela en la Agenda.`; return; } }
       const b = $('[data-x=ok]', m); b.disabled = true;
       try {
         const prevDep = a && a.depositId; let want = dsel.value;
@@ -8059,10 +8061,10 @@ function calHtml(day) {
     return `<button type="button" class="calb ${b.cls}${size}" style="top:${top}px;height:${h}px;left:calc(${lane * w}% + 3px);width:calc(${w}% - 6px);--c:${b.color}" title="${esc(b.who)} · ${esc(full)} · ${esc(b.what)}" ${b.appt ? `data-calappt="${b.appt}"` : `data-calsale="${b.sale}"`}>
       <span class="ct"><span class="t1">${esc(CAL.label(b.start))}</span><span class="t2"> – ${esc(CAL.label(b.start + b.dur))}</span>${b.icons}</span><b>${esc(b.who)}</b><span class="cs">${esc(b.what)}</span></button>`; };
   const cols = arts.map(ar => {
-    const bl = appts.filter(a => a.artistId === ar.id && CAL.mins(a.time) != null).map(a => { const d = apptDeposit(a);
+    const bl = appts.filter(a => a.artistId === ar.id && CAL.mins(a.time) != null).map(a => { const d = apptDeposit(a), s0 = CAL.mins(a.time), e0 = s0 + CAL.dur(a), rep = a.status !== 'Cancelada' && a.kind !== 'bloqueo' && appts.some(x => x.id !== a.id && x.status !== 'Cancelada' && x.kind !== 'bloqueo' && CAL.mins(x.time) != null && sameApptClient(x, a.first, a.last) && CAL.mins(x.time) < e0 && s0 < CAL.mins(x.time) + CAL.dur(x));
       return { start: CAL.mins(a.time), dur: CAL.dur(a), appt: a.id, who: apptClient(a), what: a.serviceName + ((a.addons || []).length && typeof AddOns !== 'undefined' ? ' + ' + AddOns.text(a) : ''),
         cls: a.status === 'Pagada' ? 'paid' : a.status === 'No-show' ? 'noshow' : a.status === 'Cancelada' ? 'cancel' : '', color: CAL.colors[(colIdx.get(ar.id) || 0) % CAL.colors.length],
-        icons: (a.status === 'Pagada' ? ' <i class="ci ok">$</i>' : '') + (d ? ` <i class="ci dep" title="Depósito ${money(d.amount)}">D</i>` : '') + (a.status === 'No-show' ? ' <i class="ci ns">no-show</i>' : '') }; })
+        icons: (a.status === 'Pagada' ? ' <i class="ci ok">$</i>' : '') + (d ? ` <i class="ci dep" title="Depósito ${money(d.amount)}">D</i>` : '') + (a.status === 'No-show' ? ' <i class="ci ns">no-show</i>' : '') + (rep ? ' <i class="ci rep" title="Esta clienta tiene otra cita empalmada ese día: revisa si está repetida">¿Repetida?</i>' : '') }; })
       .concat(walk.filter(s => s.artistKey === ar.id).map(s => { const t = new Date(s.createdAt || 0), m = t.getHours() * 60 + t.getMinutes();
         return { start: Math.max(st, m - 60), dur: 60, sale: s.id, who: client(s) || 'Sin nombre', what: s.service + ' · cobro sin cita', cls: 'walk', color: '#D6E3F3', icons: ' <i class="ci ok">$</i>' }; }))
       .sort((a, b) => a.start - b.start);
@@ -14687,6 +14689,11 @@ const BI = {
     const found = Store.deposits.find(x => (rc && String(x.booksyReceipt || '') === rc) || x.booksyBooking === b.booking_id);
     const now = new Date().toISOString();
     if (found) { if (!found.appointmentId && !found.outcome) { await Store.saveAppointment({ depositId: found.id }, ap.id); await Store.saveDeposit({ appointmentId: ap.id, _event: 'Vinculado a la cita (agente de Booksy)' }, found.id); return { linked: true }; } return {}; }
+    const twin = Store.deposits.find(x => x.id !== ap.depositId && x.date === ap.date && x.status !== 'Rechazado' && !x.annulled && !x.dupOf && !x.booksyReceipt && !x.booksyBooking && sameClient(x, ap.first, ap.last));
+    if (twin && !(ov && ov.depositOk)) {   // ya lo registraron a mano: no se crea otro
+      if (!twin.outcome && (!twin.appointmentId || twin.appointmentId === ap.id)) { await Store.saveAppointment({ depositId: twin.id }, ap.id); await Store.saveDeposit({ appointmentId: ap.id, booksyReceipt: rc, booksyBooking: b.booking_id, booksyPaid: paid == null ? 0 : paid, _event: 'Vinculado a la cita (agente de Booksy): ya estaba registrado a mano' }, twin.id); return { linked: true }; }
+      return { review: { code: 'deposito', reason: `${ap.first} ya tiene un depósito de ${money(twin.amount, 1)} registrado ese día en otra cita. Si es el mismo pago, no lo registres otra vez; si es otro, regístralo.` } };
+    }
     if (paid != null && paid < BI.STD && !(ov && ov.depositOk)) return { review: { code: 'deposito', reason: `Booksy dice que pagó ${money(paid, 1)}, menos de los $${BI.STD} del depósito. Confirma si lo registras como $${BI.STD}.` } };
     const tip = paid != null && paid > BI.LINE ? r2(paid - BI.LINE) : 0, fee = paid != null && paid >= BI.LINE ? r2(BI.LINE - BI.STD) : 0;
     const did = await Store.saveDeposit({ first: ap.first, last: ap.last, phone: ap.phone || '', date: ap.date, time: ap.time, artistId: ap.artistId, artistName: ap.artistName, service: ap.serviceName, amount: BI.STD, method: 'Booksy', txn: rc ? `Booksy #${rc}` : `Booksy ${b.booking_id}`, status: 'Verificado', note: `Depósito pagado en Booksy${rc ? ' (recibo #' + rc + ')' : ''}`, booksyReceipt: rc, booksyBooking: b.booking_id, booksyPaid: paid == null ? 0 : paid, booksyFee: fee, booksyTip: tip, receivedAt: d.paid_at || '', verifiedAt: now, verifiedByName: who, _event: 'Registrado desde la carga de Booksy' });
@@ -14694,6 +14701,14 @@ const BI = {
     return { made: true, tip };
   },
   /* ---------- decide y aplica UNA reserva. Devuelve { status: applied|review, code, reason, apptId, kind } ---------- */
+  manual(b, cl, art) {   // cita capturada a mano que ya es esta reserva: misma clienta y día (la hora o la lashista pudieron cambiar después de capturarla)
+    const fk = BK.norm(cl.first), fl = BK.norm(cl.last || '').slice(0, 3), ph = CL.phone(b.phone), pn = ph.ok ? ph.n : '';
+    const pool = Store.appointments.filter(a => !a.booksy && a.kind !== 'bloqueo' && a.status !== 'Cancelada' && a.date === b.date), mine = a => art && art.id && a.artistId === art.id;
+    const first = pool.filter(a => mine(a) && (a.time === b.time || BK.norm(a.first) === fk));
+    if (first.length) return first.find(a => a.time === b.time) || first[0];
+    const who = pool.filter(a => fk && BK.norm(a.first) === fk && ((fl && BK.norm(a.last || '').slice(0, 3) === fl) || (pn && WL.pn(a.phone) === pn)));
+    return who.length === 1 ? who[0] : null;   // solo si es una; con dos posibles no se adivina
+  },
   async process(b, ov, who) {
     ov = ov || {}; who = who || BI.who(); const now = new Date().toISOString(), today = BI.today();
     const ok = (kind, note, apptId) => ({ status: 'applied', kind, note: note || '', apptId: apptId || null });
@@ -14750,8 +14765,9 @@ const BI = {
         if (Store.sales.some(s => s.day === Dates.fromISO(b.date) && BK.norm(s.first) === BK.norm(cl.first) && BK.norm(s.last || '').slice(0, 3) === BK.norm(cl.last || '').slice(0, 3))) return ok('skip', 'Día anterior, ya cobrada.');
         return rev('pasada', 'Es de un día anterior y no estaba en la agenda. Si ya se atendió, cóbrala desde Cobros.');
       }
-      const man = Store.appointments.find(a => !a.booksy && a.status !== 'Cancelada' && a.date === b.date && art && art.id && a.artistId === art.id && (a.time === b.time || BK.norm(a.first) === BK.norm(cl.first)));
-      if (man) { await Store.saveAppointment({ booksy: snap(), history: BI.hist(man, 'Ligada a Booksy (ya estaba capturada)', who) }, man.id); apId = man.id; kind = 'link'; }
+      const man = BI.manual(b, cl, art);
+      if (man) { const dif = []; if (man.time !== b.time) dif.push(`hora en la app ${BI.t12(man.time)}, en Booksy ${BI.t12(b.time)}`); if (art && art.id && man.artistId !== art.id) dif.push(`lashista en la app ${man.artistName}, en Booksy ${artCat ? artCat.name : emp}`);
+        await Store.saveAppointment({ booksy: snap(), history: BI.hist(man, 'Ligada a Booksy (ya estaba capturada)' + (dif.length ? ' · ' + dif.join('; ') : ''), who) }, man.id); apId = man.id; kind = 'link'; }
       else {
         const c = await BI.client(b, cl, ov); if (c.review) return { status: 'review', code: 'clienta', reason: c.reason, apptId: null, ids: c.ids };
         const note = [cl.changed || (cl.notes && cl.notes.length) ? `Booksy: "${cl.raw}"` : '', b.addons_amount ? `Booksy: complementos ${money(b.addons_amount, 1)} sin detalle (elige el complemento al cobrar)` : '', price == null ? 'Booksy no trae precio: se usó el del catálogo' : '', b.notes || ''].filter(Boolean).join(' · ');
