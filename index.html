@@ -1025,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-29 14:00';
+window.FM_VERSION = '2026-12-29 15:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -11525,7 +11525,7 @@ const WeekReminder = {
     WeekReminder.show();
   },
   summary(ws) {
-    try { const rows = Views.rendimiento.metasData(ws), con = rows.filter(r => r.meta), ok = con.filter(r => goalMet(r.real, r.meta)).length, sin = rows.length - con.length, vt = r2(rows.reduce((t, r) => t + r.real, 0));
+    try { const rows = Views.rendimiento.metasData(ws), con = rows.filter(r => r.meta), ok = con.filter(r => goalMet(r.real, r.meta)).length, sin = rows.filter(r => !r.na).length - con.length, vt = r2(rows.reduce((t, r) => t + r.real, 0));
       return `<p class="remsub" style="margin:0 0 8px;font-size:13.5px">Ventas de la semana hasta hoy: <b>${money(vt)}</b> · ${con.length ? `ya cumplen su meta <b>${ok} de ${con.length}</b>` : 'todavía no hay metas asignadas'}${sin && con.length ? ` · sin meta: <b>${sin}</b>` : ''}</p>`; } catch (e) { return ''; }
   },
   show() {
@@ -11702,11 +11702,11 @@ const Inc = {
   weekEval(id, ws) {
     const g = Store.goalsFor(ws)[id] || {}, meta = g.meta == null ? null : num(g.meta), real = Perf.weekSales(Store.sales, ws).get(id) || 0, n = CHECKS.filter(([k]) => g[k] === 'O').length;
     const autoQ = n === 3, autoG = goalMet(real, meta), a = Inc.adjWeek(id, ws), mQ = !!a && a.qualityMet != null, mG = !!a && a.goalMet != null;
-    const quality = mQ ? !!a.qualityMet : autoQ, goal = mG ? !!a.goalMet : autoG;
-    return { ws, checks: { limpieza: g.limpieza || '', reviews: g.reviews || '', fotos: g.fotos || '' }, n, meta, real, quality, goal, excellence: quality && goal, autoQuality: autoQ, autoGoal: autoG, mQ, mG, adj: mQ || mG ? { reason: a.reason, byName: a.byName, at: a.at } : null };
+    const quality = !g.na && (mQ ? !!a.qualityMet : autoQ), goal = !g.na && (mG ? !!a.goalMet : autoG);
+    return { ws, checks: { limpieza: g.limpieza || '', reviews: g.reviews || '', fotos: g.fotos || '' }, n, meta, real, quality, goal, excellence: quality && goal, autoQuality: autoQ, autoGoal: autoG, mQ, mG, na: g.na || null, adj: mQ || mG ? { reason: a.reason, byName: a.byName, at: a.at } : null };
   },
   monthEval(id, ym) {
-    const W = Perf.weeksOfMonth(ym).map(ws => Inc.weekEval(id, ws)), cfg = Inc.cfg(), total = W.length, req = cfg.requiredWeeks === 'all' ? total : Math.max(1, Math.min(total, num(cfg.requiredWeeks) || total));
+    const W = Perf.weeksOfMonth(ym).map(ws => Inc.weekEval(id, ws)), cfg = Inc.cfg(), total = W.filter(w => !w.na).length, req = cfg.requiredWeeks === 'all' ? total : Math.max(1, Math.min(total, num(cfg.requiredWeeks) || total));
     const q = W.filter(w => w.quality).length, gl = W.filter(w => w.goal).length, e = W.filter(w => w.excellence).length, am = Inc.adjMonth(id, ym);
     /* meta del mes en conjunto: si lo vendido en las semanas con meta alcanza la suma de sus metas (las semanas fuertes compensan a las flojas), la parte monetaria cuenta como cumplida */
     const wm = W.filter(w => w.meta > 0), totalMeta = r2(wm.reduce((t, w) => t + w.meta, 0)), totalReal = r2(wm.reduce((t, w) => t + w.real, 0)), globalOk = totalMeta > 0 && totalReal >= totalMeta;
@@ -11909,7 +11909,7 @@ Inc.editForm = function (artistId, ym) {
   const sel = (k, cur) => `<select class="inp ie-sel" data-ie2="${k}" ${dis} aria-label="${k}"><option value="">Auto</option><option value="1" ${cur === true ? 'selected' : ''}>Cumple</option><option value="0" ${cur === false ? 'selected' : ''}>No cumple</option></select>`;
   const when = ts => ts ? new Date(ts).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   const bd = (ok, t) => `<span class="ie-auto ${ok ? 'ok' : 'no'}">${t} ${ok ? '✓' : '✗'}</span>`, wl = ws => `${Dates.fmt(ws, { day: 'numeric', month: 'short' })} – ${Dates.fmt(ws + 6, { day: 'numeric', month: 'short' })}`;
-  const wr = ev.weeks.map(w => { const iso = Dates.toISO(w.ws); return `<div class="ie-w"><b>${esc(wl(w.ws))}</b><div class="ie-c">${bd(w.autoQuality, `${w.n}/3`)}${sel('wq_' + iso, w.mQ ? w.quality : null)}</div><div class="ie-c">${bd(w.autoGoal, `${money(w.real)} / ${w.meta != null ? money(w.meta) : '—'}`)}${sel('wg_' + iso, w.mG ? w.goal : null)}</div>${w.adj ? `<div class="ie-note">Manual: ${esc(w.adj.reason)} · ${esc(w.adj.byName || '')} · ${esc(when(w.adj.at))}</div>` : ''}</div>`; }).join('');
+  const wr = ev.weeks.map(w => { const iso = Dates.toISO(w.ws); return `<div class="ie-w"><b>${esc(wl(w.ws))}</b>${w.na ? ` <span class="tag">N/A · ${esc(w.na.why)}</span>` : ''}<div class="ie-c">${bd(w.autoQuality, `${w.n}/3`)}${sel('wq_' + iso, w.mQ ? w.quality : null)}</div><div class="ie-c">${bd(w.autoGoal, `${money(w.real)} / ${w.meta != null ? money(w.meta) : '—'}`)}${sel('wg_' + iso, w.mG ? w.goal : null)}</div>${w.adj ? `<div class="ie-note">Manual: ${esc(w.adj.reason)} · ${esc(w.adj.byName || '')} · ${esc(when(w.adj.at))}</div>` : ''}</div>`; }).join('');
   const mrow = (label, k, auto, cur, e) => `<div class="ie-m"><b>${label}</b>${bd(auto, 'auto')}${sel(k, cur)}<span class="ie-earn ${e.ok ? 'ok' : ''}">${esc(e.txt)}</span></div>`, am = ev.adjM;
   DP.layer(`<h3>Editar incentivos · ${esc(a.name)} · ${esc(ymLabel(ym))}</h3>
     <div class="ie-sum"><span>${E.closed ? 'Ganado en el mes' : 'Proyección del mes'}</span><b>${E.pct ? E.pct + '%' : ''}${E.pct && E.amt ? ' + ' : ''}${E.amt ? money(E.amt, 1) : ''}${!E.pct && !E.amt ? '$0' : ''}</b>${E.approx != null ? `<small>≈ ${money(E.approx, 1)} en su nota de insumos</small>` : '<small>los % se convierten a $ cuando exista su nota de insumos</small>'}</div>
@@ -12147,7 +12147,7 @@ const Rpt = {
   /* ---------- datos ---------- */
   data(id, ym) {
     const a = Store.config.artists.find(x => x.id === id) || { id, name: '' }, W = Perf.weeksOfMonth(ym), cfg = Inc.cfg(), c = Inc.closeOf(ym), repl = cfg.excellenceReplacesQuality;
-    const weeks = W.map((ws, i) => { const e = Inc.weekEval(id, ws); return { n: i + 1, ws, range: `${Dates.fmt(ws, { day: 'numeric', month: 'short' })} – ${Dates.fmt(ws + 6, { day: 'numeric', month: 'short' })}`, meta: e.meta, real: r2(e.real), pct: e.meta ? e.real / e.meta : null, goal: e.goal, mG: e.mG, quality: e.quality, mQ: e.mQ, checks: e.checks, reason: e.adj ? e.adj.reason : '', hasMarks: CHECKS.some(([k]) => e.checks[k]) }; });
+    const weeks = W.map((ws, i) => { const e = Inc.weekEval(id, ws); return { n: i + 1, ws, range: `${Dates.fmt(ws, { day: 'numeric', month: 'short' })} – ${Dates.fmt(ws + 6, { day: 'numeric', month: 'short' })}`, meta: e.meta, real: r2(e.real), pct: e.meta ? e.real / e.meta : null, goal: e.goal, mG: e.mG, quality: e.quality, mQ: e.mQ, checks: e.checks, na: e.na, reason: e.adj ? e.adj.reason : '', hasMarks: CHECKS.some(([k]) => e.checks[k]) }; });
     const withMeta = weeks.filter(w => w.meta), metasOk = withMeta.filter(w => w.goal).length, anyMarks = weeks.some(w => w.hasMarks), calOk = weeks.filter(w => w.quality).length;
     const pd = Views.rendimiento.prodData(ym).find(r => r._key === id) || null, rendimiento = pd ? (pd.score != null ? pd.score : pd.ratio) : null;
     const from = W.length ? W[0] : null, to = W.length ? W[W.length - 1] + 6 : null, S = from == null ? [] : Store.sales.filter(s => s.artistKey === id && s.day >= from && s.day <= to);
@@ -12174,7 +12174,7 @@ const Rpt = {
   /* ---------- HTML del reporte (el mismo para la vista previa y para el PDF) ---------- */
   html(d) {
     const pc = v => v == null ? '—' : Math.round(v * 100) + '%', mny = v => money(v, 0), ST = { ganado: 'GANADO', aplicado: 'APLICADO', pendiente: 'PENDIENTE', participa: 'PARTICIPA', participo: 'PARTICIPÓ', incluido: 'INCLUIDO', curso: 'EN CURSO', no: 'NO ALCANZADO', nm: 'NO ESTE MES' };
-    const wk = d.weeks.map(w => `<tr><td class="wl"><b>S${w.n}${w.mG || w.mQ ? '*' : ''}</b><small>${esc(w.range)}</small></td><td>${w.meta != null ? mny(w.meta) : '<i class="rp-mut">pendiente</i>'}</td><td>${mny(w.real)}</td><td>${w.pct == null ? '<span class="rp-pill mut">—</span>' : `<span class="rp-pill ${w.goal ? 'ok' : 'no'}">${pc(w.pct)}</span>`}</td>${CHECKS.map(([k]) => `<td class="rp-cc">${Rpt.ck(w.checks[k])}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="7" class="rp-mut" style="padding:14px">Este mes no tiene semanas registradas.</td></tr>';
+    const wk = d.weeks.map(w => `<tr><td class="wl"><b>S${w.n}${w.mG || w.mQ ? '*' : ''}</b><small>${esc(w.range)}</small></td><td>${w.na ? `<i class="rp-mut">N/A · ${esc(w.na.why)}</i>` : w.meta != null ? mny(w.meta) : '<i class="rp-mut">pendiente</i>'}</td><td>${mny(w.real)}</td><td>${w.pct == null ? '<span class="rp-pill mut">—</span>' : `<span class="rp-pill ${w.goal ? 'ok' : 'no'}">${pc(w.pct)}</span>`}</td>${CHECKS.map(([k]) => `<td class="rp-cc">${Rpt.ck(w.checks[k])}</td>`).join('')}</tr>`).join('') || '<tr><td colspan="7" class="rp-mut" style="padding:14px">Este mes no tiene semanas registradas.</td></tr>';
     const res = [['chart', 'Meta Mensual', d.metaMes ? mny(d.metaMes) : '<i class="rp-mut">pendiente</i>'], ['bag', 'Ventas Netas', mny(d.ventas)], ['pct', 'Cumplimiento', d.cumpl == null ? '—' : `<span class="rp-pill ${d.cumpl >= 1 ? 'ok' : 'no'}">${pc(d.cumpl)}</span>`], ['scissors', 'Servicios Realizados', intf(d.svc)], ['heart', 'Tips del mes', mny(d.tips)]];
     const incs = d.rows.map(r => `<div class="rp-inc"><div class="rp-inc-i">${Rpt.ic(r.ic, 'gold')}</div><div class="rp-inc-t"><b>${esc(r.name)}</b><small>${esc(r.desc)}</small></div><div class="rp-st ${r.st}"><span class="rp-stc">${['ganado', 'aplicado', 'participa', 'incluido'].includes(r.st) ? Rpt.ck('O') : r.st === 'no' ? '<span class="rp-ck no">×</span>' : r.st === 'pendiente' ? '<span class="rp-ck wait">…</span>' : '<span class="rp-ck none"></span>'}</span><div><b>${r.lbl || ST[r.st]}</b>${r.txt ? `<small>${esc(r.txt)}</small>` : ''}</div></div></div>`).join('');
     const ben = d.benefit.st === 'ganado' ? ['Comisión al 100%', `en servicios Before Hours y After Hours durante el próximo mes (${esc(d.nxLabel)}).`, 'on'] : d.benefit.st === 'pendiente' ? ['Pendiente', `Comisión al 100% en Before Hours y After Hours el próximo mes, si el mes cierra con Fluffy Excellence.`, 'pend'] : ['No desbloqueado', 'Se logra con Fluffy Excellence: comisión al 100% en servicios Before Hours y After Hours el mes siguiente.', 'off'];
@@ -15039,6 +15039,61 @@ window.DUP2 = DUP2;
   Views.duplicados.html = function () { let h = H.apply(this, arguments); try { const x = DUP2.html(); h = h.replace('<h1>Cobros duplicados</h1><p>Cobros iguales (mismo día, lashista, servicio y precio, y nombre parecido) registrados más de una vez.</p>', '<h1>Duplicados</h1><p>Depósitos, citas y cobros que quedaron registrados más de una vez.</p>'); const k = h.indexOf('<div class="filters no-print"'); h = k < 0 ? x + h : h.slice(0, k) + x + h.slice(k); } catch (e) { console.warn('dup2', e); } return h; };
   Views.duplicados.mount = function (root) { const r = M.apply(this, arguments); try { DUP2.mount(root); } catch (e) { console.warn('dup2', e); } return r; }; }
 { const B = UI2.badge; UI2.badge = function (id) { if (id === 'duplicados') return DUP2.count(); return B.apply(this, arguments); }; }
+
+/* =========================================================
+   RENDIMIENTO · «No aplica» por semana (vacaciones, permiso especial, lashista nueva u otro)
+   Se marca por lashista y semana, con motivo. Esa semana no cuenta ni a favor ni en contra: sin meta, sin indicadores,
+   fuera de Productividad mensual y de Incentivos (el mes se evalúa con las semanas que sí aplican).
+   Los datos de la semana (meta e indicadores) se guardan aparte (_kept) y vuelven al quitar el «No aplica».
+   ========================================================= */
+const NA_WHY = ['Vacaciones', 'Permiso especial', 'Nueva lashista', 'Otro'];
+{ const G = Store.goalsFor.bind(Store);
+  Store.goalsFor = function (ws) {
+    const g = G(ws);
+    Object.keys(g).forEach(id => { const r = g[id]; if (r && r.na) g[id] = { ...r, meta: null, limpieza: '', reviews: '', fotos: '' }; });
+    return g;
+  }; }
+const NAW = {
+  get(id, ws) { const r = Store.goalsFor(ws)[id]; return r && r.na ? r.na : null; },
+  async save(id, ws, na, rep) {
+    for (let k = 0; k <= rep; k++) {
+      const w = ws + 7 * k, g = Store.goalsFor(w), row = { ...(g[id] || {}) };
+      if (na) { if (!row.na) { const raw = (Store.goalsDb.get(Dates.toISO(w)) || {})[id] || {}; row._kept = { meta: raw.meta == null ? null : raw.meta, limpieza: raw.limpieza || '', reviews: raw.reviews || '', fotos: raw.fotos || '' }; } row.na = { ...na }; row.meta = null; row.limpieza = ''; row.reviews = ''; row.fotos = ''; }
+      else { if (row.na && row._kept) Object.assign(row, row._kept); delete row.na; delete row._kept; }
+      g[id] = row; await Store.saveGoals(w, g);
+    }
+  },
+  open(id) {
+    const ws = S.perf.week, cur = NAW.get(id, ws), name = artistName(id), ym = Perf.weekMonth(ws), closed = typeof Inc !== 'undefined' && Inc.closeOf && Inc.closeOf(ym);
+    UI.modal(`<h3>${cur ? 'No aplica · ' : 'Marcar «No aplica» · '}${esc(name)}</h3><p style="color:var(--muted);margin:0 0 12px">Semana ${esc(weekLabel(ws))}. Esa semana no cuenta ni a favor ni en contra: sin meta, sin indicadores y fuera de los incentivos del mes.</p>
+      <label class="field">Motivo<select data-na-f="why">${NA_WHY.map(w => `<option ${cur && cur.why === w ? 'selected' : ''}>${w}</option>`).join('')}</select></label>
+      <label class="field">Nota (opcional)<input data-na-f="note" maxlength="120" value="${esc(cur ? cur.note || '' : '')}" placeholder="Ej. regresa el viernes 8"></label>
+      ${cur ? '' : `<label class="field">Repetir en las siguientes semanas<select data-na-f="rep">${[0, 1, 2, 3, 4].map(n => `<option value="${n}">${n ? n + (n === 1 ? ' semana más' : ' semanas más') : 'Solo esta semana'}</option>`).join('')}</select></label>`}
+      ${closed ? `<p class="formula" style="color:var(--warn)">${esc(ymLabel(ym))} ya está cerrado en Incentivos: este cambio no modifica lo ya cerrado.</p>` : ''}
+      <p class="err" data-na-err style="color:var(--bad);font-size:13px;font-weight:600;min-height:18px"></p>
+      <div class="acts"><button class="btn" data-x="c">Cancelar</button>${cur ? '<button class="btn" data-x="rm">Quitar «No aplica»</button>' : ''}<button class="btn primary" data-x="ok">Guardar</button></div>`, m => {
+      const v = k => { const e = $(`[data-na-f="${k}"]`, m); return e ? e.value : ''; }, err = $('[data-na-err]', m);
+      $('[data-x=c]', m).onclick = UI.close;
+      const run = async (na, rep, msg) => { const b = $('[data-x=ok]', m); b.disabled = true; try { await NAW.save(id, ws, na, rep); UI.close(); UI.toast(msg); UI.render(); } catch (e) { b.disabled = false; err.textContent = 'No se pudo guardar: ' + (e.message || e.code || 'error'); } };
+      $('[data-x=ok]', m).onclick = () => run({ why: v('why'), note: v('note').trim(), by: Mode.who(), at: new Date().toISOString() }, cur ? 0 : (+v('rep') || 0), 'Marcado como No aplica');
+      const rm = $('[data-x=rm]', m); if (rm) rm.onclick = () => run(null, 0, 'Volvió a aplicar esa semana');
+    });
+  },
+};
+window.NAW = NAW;
+{ const V = Views.rendimiento, C = V.metasCols, D = V.metasData, M = V.mount, P = Rd.pill, S0 = Rd.side;
+  V.metasData = function (ws) { const rows = D.apply(this, arguments); rows.forEach(r => { const n = NAW.get(r._key, ws); if (n) r.na = n; }); return rows; };
+  V.metasCols = function () {
+    const cols = C.apply(this, arguments), ro = !Store.writable(), tagNa = r => `<span class="tag" title="${esc(r.na.note || r.na.why)}">N/A</span>`;
+    const wrap = c => ['meta', 'ratio', 'ind', 'inc', 'diff', 'limpieza', 'reviews', 'fotos'].includes(c.key) ? { ...c, get: r => r.na ? 'N/A' : c.get(r), html: r => r.na ? '<span class="mutedc">N/A</span>' : (c.html ? c.html(r) : esc(String(c.get(r) == null ? '' : c.get(r)))) } : c;
+    const out = cols.map(wrap);
+    out.splice(1, 0, { key: 'na', label: 'Participa', get: r => r.na ? 'N/A · ' + r.na.why : 'Sí', html: r => r.na ? `<button type="button" class="btn sm" data-na="${esc(r._key)}" ${ro ? 'disabled' : ''} title="${esc(r.na.note || '')}">N/A · ${esc(r.na.why)}</button>` : (ro ? '<span class="mutedc">Sí</span>' : `<button type="button" class="linkbtn" data-na="${esc(r._key)}" title="Marcar que no participa esta semana">Marcar N/A</button>`) });
+    return out;
+  };
+  V.mount = function (root) { const r = M.apply(this, arguments); try { $$('[data-na]', root).forEach(b => b.onclick = e => { e.stopPropagation(); NAW.open(b.dataset.na); }); } catch (e) { console.warn('na', e); } return r; };
+  Rd.pill = function (r) { return r && r.na ? `<span class="tag" title="${esc(r.na.note || r.na.why)}">N/A · ${esc(r.na.why)}</span>` : P.apply(this, arguments); };
+  Rd.side = function (r, ws) { const h = S0.apply(this, arguments); return r && r.na ? h.replace('<div class="rd-sb">', `<div class="rd-sb"><div class="banner" style="margin:0 0 10px">No aplica esta semana: <b>${esc(r.na.why)}</b>${r.na.note ? ' · ' + esc(r.na.note) : ''}. No cuenta para metas, indicadores ni incentivos.</div>`) : h; };
+}
 
 window.FM_BOOT = function () {
 /* ---------- boot ---------- */
