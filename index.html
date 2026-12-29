@@ -1025,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-29 15:00';
+window.FM_VERSION = '2026-12-29 17:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -4173,6 +4173,7 @@ UI.renderNav = function () {
 /* ---------- helpers ---------- */
 const apptClient = a => title(((a.first || '') + ' ' + (a.last || '')).trim());
 const apptDeposit = a => a.depositId ? Store.deposits.find(d => d.id === a.depositId) : null;
+const depTipOf = d => d ? (num(d.booksyTip) || num(d.depTip)) : 0;
 const nameKey = (f, l) => ((f || '') + ' ' + (l || '')).trim().toLowerCase().replace(/\s+/g, ' ');
 const suggestDeposit = a => !a.depositId && Store.deposits.find(d => !d.outcome && d.status !== 'Rechazado' && !d.appointmentId && d.date === a.date && nameKey(d.first, d.last) === nameKey(a.first, a.last));
 const apptSale = a => a.saleId ? Store.sales.find(s => s.id === a.saleId) : null;
@@ -14925,11 +14926,11 @@ document.addEventListener('change', e => {
 
 /* ---------- propina de Booksy: se SUGIERE al cobrar y se muestra junto al depósito (nunca se suma sola a la venta) ---------- */
 { const C0 = chargeAppt; chargeAppt = function (a) { C0.apply(this, arguments);
-    try { const d = apptDeposit(a), tip = d ? num(d.booksyTip) : 0, nv = Views.nueva; if (tip > 0 && nv.form && nv.form._appt === a.id && !num(nv.form.tip)) { nv.form.tip = tip; nv.form._bkTip = tip; UI.render(); } } catch (e) { /* el cobro sigue normal */ } }; }
-{ const H0 = Views.nueva.html; Views.nueva.html = function () { const h = H0.apply(this, arguments); return this.form && this.form._bkTip && /<div class="sale-layout">/.test(h) ? h.replace('<div class="sale-layout">', `<div class="banner">Propina sugerida de <b>${money(this.form._bkTip, 1)}</b>: la clienta la dejó al pagar el depósito en Booksy. Confírmala o cámbiala en Tip antes de guardar.</div><div class="sale-layout">`) : h; }; }
-{ const D0 = depCell; depCell = function (a) { let h = D0.apply(this, arguments); try { const d = apptDeposit(a); if (d && num(d.booksyTip) > 0) h += `<br><span class="mutedc" style="font-size:12px">+ ${money(d.booksyTip, 1)} de propina (Booksy)</span>`; } catch (e) { /* solo adorno */ } return h; }; }
+    try { const d = apptDeposit(a), tip = d ? depTipOf(d) : 0, nv = Views.nueva; if (tip > 0 && nv.form && nv.form._appt === a.id && !num(nv.form.tip)) { nv.form.tip = tip; nv.form._bkTip = tip; UI.render(); } } catch (e) { /* el cobro sigue normal */ } }; }
+{ const H0 = Views.nueva.html; Views.nueva.html = function () { const h = H0.apply(this, arguments); return this.form && this.form._bkTip && /<div class="sale-layout">/.test(h) ? h.replace('<div class="sale-layout">', `<div class="banner">Propina sugerida de <b>${money(this.form._bkTip, 1)}</b>: la clienta la dejó en su depósito. Confírmala o cámbiala en Tip antes de guardar.</div><div class="sale-layout">`) : h; }; }
+{ const D0 = depCell; depCell = function (a) { let h = D0.apply(this, arguments); try { const d = apptDeposit(a); if (d && depTipOf(d) > 0) h += `<br><span class="mutedc" style="font-size:12px">+ ${money(d.booksyTip, 1)} de propina (Booksy)</span>`; } catch (e) { /* solo adorno */ } return h; }; }
 { const A0 = apptDetail; apptDetail = function (a) { A0.apply(this, arguments);
-    try { const d = apptDeposit(a); if (d && num(d.booksyTip) > 0) { const dt = [...$$('#overlay .modal dt')].find(x => x.textContent.trim() === 'Depósito'); if (dt && dt.nextElementSibling) dt.nextElementSibling.insertAdjacentHTML('beforeend', ` <span style="font-weight:400;font-size:12.5px;color:var(--muted)">· propina de Booksy ${esc(money(d.booksyTip, 1))} (sugerida al cobrar)</span>`); } } catch (e) { /* solo adorno */ } }; }
+    try { const d = apptDeposit(a); if (d && depTipOf(d) > 0) { const dt = [...$$('#overlay .modal dt')].find(x => x.textContent.trim() === 'Depósito'); if (dt && dt.nextElementSibling) dt.nextElementSibling.insertAdjacentHTML('beforeend', ` <span style="font-weight:400;font-size:12.5px;color:var(--muted)">· propina de Booksy ${esc(money(d.booksyTip, 1))} (sugerida al cobrar)</span>`); } } catch (e) { /* solo adorno */ } }; }
 
 /* ---------- menú y rutas ---------- */
 { const i = NAV.findIndex(n => n.id === 'mensajes'), j = i >= 0 ? i : NAV.findIndex(n => n.id === 'dia'); NAV.splice(j + 1, 0, { id: 'revisar', label: 'Citas por revisar', icon: 'bi' }); }
@@ -14998,7 +14999,7 @@ const DUP2 = {
     const L = Store.deposits.filter(d => DP.live(d) && d.day != null && d.day >= t - 120);
     for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
       const a = L[i], b = L[j]; if (a.day !== b.day || seen.has(DUP2.pk(a, b)) || (a.outcome && b.outcome)) continue;
-      if ((a.notDup || []).includes(b.id) || (b.notDup || []).includes(a.id) || !DP.same(a, b)) continue;
+      if ((a.notDup || []).includes(b.id) || (b.notDup || []).includes(a.id) || (a.splitGroup && a.splitGroup === b.splitGroup) || !DP.same(a, b)) continue;
       const main = a.outcome && !b.outcome ? a : b.outcome && !a.outcome ? b : ((a.createdAt || '') <= (b.createdAt || '') ? a : b);
       out.push({ main, dup: main === a ? b : a, why: (a.outcome || b.outcome) ? 'ya' : 'distinto' });
     }
@@ -15094,6 +15095,58 @@ window.NAW = NAW;
   Rd.pill = function (r) { return r && r.na ? `<span class="tag" title="${esc(r.na.note || r.na.why)}">N/A · ${esc(r.na.why)}</span>` : P.apply(this, arguments); };
   Rd.side = function (r, ws) { const h = S0.apply(this, arguments); return r && r.na ? h.replace('<div class="rd-sb">', `<div class="rd-sb"><div class="banner" style="margin:0 0 10px">No aplica esta semana: <b>${esc(r.na.why)}</b>${r.na.note ? ' · ' + esc(r.na.note) : ''}. No cuenta para metas, indicadores ni incentivos.</div>`) : h; };
 }
+
+/* =========================================================
+   DEPÓSITOS · dividir un depósito de más de $40
+   Una parte se queda en este depósito (la que se usa en la cita) y el resto pasa a un depósito nuevo de saldo,
+   disponible para otra visita de la misma clienta. El total recibido, el método y la fecha no cambian (el corte queda igual).
+   ========================================================= */
+PI.canSplit = d => !!d && PI.dep() && !d.annulled && !d.outcome && !d.dupOf && d.status !== 'Rechazado' && num(d.amount) > BI.STD;
+PI.splitOpts = { saldo: 'Dejarlo de saldo para su próxima cita', propina: 'Dejarlo de propina (se sugiere al cobrar)', devuelto: 'Devolvérselo a la clienta' };
+PI.askSplit = function (d) {
+  const tot = r2(num(d.amount)), who = depClient(d);
+  DP.layer(`<h3>Dividir depósito</h3><p style="margin:0 0 10px">${DP.sum(d)}</p>
+    <p style="color:var(--muted);margin:0 0 12px">Elige cuánto se usa en la cita de ${esc(who)} y qué pasa con el resto. El total recibido no cambia.</p>
+    <label class="field"><span>Se usa en esta cita</span><input type="number" inputmode="decimal" step="0.01" min="1" max="${r2(tot - 0.01)}" value="${BI.STD}" data-sp="use"></label>
+    <p class="formula" data-sp="left" style="margin:6px 0 10px"></p>
+    <div style="display:grid;gap:6px;margin:0 0 6px"><b style="font-size:13px">¿Qué se hace con el resto?</b>
+      ${Object.entries(PI.splitOpts).map(([k, t], i) => `<label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="radio" name="spmode" value="${k}" ${i ? '' : 'checked'}> ${t}</label>`).join('')}
+    </div>
+    <p class="err" data-pe style="color:var(--bad);font-size:13px;font-weight:600;min-height:18px"></p>
+    <div class="acts"><button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="ok">Dividir depósito</button></div>`, (m, close) => {
+    const inp = $('[data-sp=use]', m), left = $('[data-sp=left]', m), err = $('[data-pe]', m), mode = () => ($('[name=spmode]:checked', m) || {}).value || 'saldo';
+    const calc = () => { const u = r2(num(inp.value)); left.innerHTML = u > 0 && u < tot ? `Se usan <b>${money(u, 1)}</b> en la cita · sobran <b>${money(r2(tot - u), 1)}</b>.` : ''; return u; };
+    inp.oninput = calc; calc(); $('[data-x=no]', m).onclick = close;
+    $('[data-x=ok]', m).onclick = async () => {
+      const u = calc(); if (!(u > 0 && u < tot)) { err.textContent = `Escribe un monto mayor a $0 y menor a ${money(tot, 1)}.`; return; }
+      const md = mode(), b = $('[data-x=ok]', m); b.disabled = true; err.textContent = '';
+      try { await PI.split(d, u, md); close(); UI.close(); UI.toast(`Depósito dividido: ${money(u, 1)} en la cita y ${money(r2(tot - u), 1)} ${md === 'saldo' ? 'de saldo' : md === 'propina' ? 'de propina' : 'devueltos'}`); UI.render(); }
+      catch (e) { b.disabled = false; err.textContent = 'No se pudo dividir: ' + (e.message || e.code || 'error'); }
+    };
+  }, 560);
+};
+PI.split = async function (d, used, mode) {
+  mode = mode || 'saldo';
+  if (!PI.canSplit(d)) throw new Error('Este depósito ya no se puede dividir.');
+  const tot = r2(num(d.amount)), rest = r2(tot - used), grp = d.splitGroup || d.id, raw = d._raw || d, who = depClient(d);
+  const what = mode === 'propina' ? `${money(rest, 1)} de propina` : mode === 'devuelto' ? `${money(rest, 1)} devueltos a la clienta` : `${money(rest, 1)} quedan de saldo`;
+  let nid = '';
+  if (mode === 'propina') {
+    /* el depósito sigue completo (cubre servicio + propina); al cobrar, la propina se sugiere en el campo Tip */
+    await Store.saveDeposit({ depTip: rest, depTipBase: used, _event: `Se dejaron ${money(rest, 1)} del depósito de ${money(tot, 1)} como propina (${money(used, 1)} para el servicio)` }, d.id);
+  } else {
+    const keep = ['first', 'last', 'phone', 'date', 'time', 'artistId', 'artistName', 'service', 'method', 'txn', 'status', 'receivedAt', 'verifiedAt', 'verifiedByName'], sal = {};
+    keep.forEach(k => { if (raw[k] != null) sal[k] = raw[k]; });
+    await Store.saveDeposit({ amount: used, origAmount: d.origAmount || tot, splitGroup: grp, _event: `Se dividió el depósito de ${money(tot, 1)}: ${money(used, 1)} se usan en la cita y ${what}` }, d.id);
+    nid = await Store.saveDeposit({ ...sal, amount: rest, appointmentId: '', splitGroup: grp, splitFrom: d.id, outcome: mode === 'devuelto' ? 'Devuelto' : '',
+      note: mode === 'devuelto' ? `Sobrante devuelto a la clienta del depósito de ${money(tot, 1)} (se usaron ${money(used, 1)} en su cita)` : `Saldo del depósito de ${money(tot, 1)} de ${who} (se usaron ${money(used, 1)} en su cita)`,
+      _event: mode === 'devuelto' ? `Sobrante de ${money(rest, 1)} devuelto a la clienta al dividir un depósito de ${money(tot, 1)}` : `Saldo creado al dividir un depósito de ${money(tot, 1)}` });
+  }
+  await PI.log({ entity: 'DEPÓSITO', entityId: d.id, entityLabel: who, action: 'DIVIDIR', before: { amount: tot }, after: { amount: mode === 'propina' ? tot : used, resto: rest, destino: mode, saldoId: nid }, note: `Depósito de ${money(tot, 1)} dividido: ${money(used, 1)} en la cita y ${what}` });
+  return nid;
+};
+{ const D0 = PI.depDetail; PI.depDetail = function (d) { D0.apply(this, arguments); try { if (!PI.canSplit(d)) return; const m = $('.modal'), acts = m && $('.acts', m); if (!m || !acts) return; const c = $('[data-x=c]', m), b = document.createElement('button'); b.className = 'btn'; b.dataset.pi = 'dividir'; b.textContent = 'Dividir…'; acts.insertBefore(b, c || null); b.onclick = () => PI.askSplit(d); } catch (e) { console.warn('split', e); } }; }
+{ const P0 = DP.pairs; DP.pairs = function () { return P0.apply(this, arguments).filter(p => !(p.main.splitGroup && p.main.splitGroup === p.dup.splitGroup)); }; }   /* las partes de un depósito dividido no son duplicados */
 
 window.FM_BOOT = function () {
 /* ---------- boot ---------- */
