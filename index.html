@@ -1025,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-29 13:00';
+window.FM_VERSION = '2026-12-29 14:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -8061,7 +8061,7 @@ function calHtml(day) {
     return `<button type="button" class="calb ${b.cls}${size}" style="top:${top}px;height:${h}px;left:calc(${lane * w}% + 3px);width:calc(${w}% - 6px);--c:${b.color}" title="${esc(b.who)} · ${esc(full)} · ${esc(b.what)}" ${b.appt ? `data-calappt="${b.appt}"` : `data-calsale="${b.sale}"`}>
       <span class="ct"><span class="t1">${esc(CAL.label(b.start))}</span><span class="t2"> – ${esc(CAL.label(b.start + b.dur))}</span>${b.icons}</span><b>${esc(b.who)}</b><span class="cs">${esc(b.what)}</span></button>`; };
   const cols = arts.map(ar => {
-    const bl = appts.filter(a => a.artistId === ar.id && CAL.mins(a.time) != null).map(a => { const d = apptDeposit(a), s0 = CAL.mins(a.time), e0 = s0 + CAL.dur(a), rep = a.status !== 'Cancelada' && a.kind !== 'bloqueo' && appts.some(x => x.id !== a.id && x.status !== 'Cancelada' && x.kind !== 'bloqueo' && CAL.mins(x.time) != null && sameApptClient(x, a.first, a.last) && CAL.mins(x.time) < e0 && s0 < CAL.mins(x.time) + CAL.dur(x));
+    const bl = appts.filter(a => a.artistId === ar.id && CAL.mins(a.time) != null).map(a => { const d = apptDeposit(a), s0 = CAL.mins(a.time), e0 = s0 + CAL.dur(a), rep = a.status !== 'Cancelada' && a.kind !== 'bloqueo' && appts.some(x => x.id !== a.id && x.status !== 'Cancelada' && x.kind !== 'bloqueo' && CAL.mins(x.time) != null && sameApptClient(x, a.first, a.last) && !(a.notRep || []).includes(x.id) && !(x.notRep || []).includes(a.id) && CAL.mins(x.time) < e0 && s0 < CAL.mins(x.time) + CAL.dur(x));
       return { start: CAL.mins(a.time), dur: CAL.dur(a), appt: a.id, who: apptClient(a), what: a.serviceName + ((a.addons || []).length && typeof AddOns !== 'undefined' ? ' + ' + AddOns.text(a) : ''),
         cls: a.status === 'Pagada' ? 'paid' : a.status === 'No-show' ? 'noshow' : a.status === 'Cancelada' ? 'cancel' : '', color: CAL.colors[(colIdx.get(ar.id) || 0) % CAL.colors.length],
         icons: (a.status === 'Pagada' ? ' <i class="ci ok">$</i>' : '') + (d ? ` <i class="ci dep" title="Depósito ${money(d.amount)}">D</i>` : '') + (a.status === 'No-show' ? ' <i class="ci ns">no-show</i>' : '') + (rep ? ' <i class="ci rep" title="Esta clienta tiene otra cita empalmada ese día: revisa si está repetida">¿Repetida?</i>' : '') }; })
@@ -14986,6 +14986,60 @@ try { if (typeof UI2 !== 'undefined') { UI2.NAVIC.revisar = ICON.bi; ['admin', '
 
 
 
+/* =========================================================
+   DUPLICADOS: depósitos repetidos y citas repetidas (junto a los cobros repetidos)
+   Nada se borra ni se vincula solo: cada fila se confirma una por una.
+   ========================================================= */
+const DUP2 = {
+  pk: (a, b) => [a.id, b.id].sort().join('|'),
+  deps() {
+    const t = Dates.today(), seen = new Set(), out = [];
+    DP.pairs().forEach(p => { seen.add(DUP2.pk(p.main, p.dup)); out.push({ ...p, why: (p.main.outcome || p.dup.outcome) ? 'ya' : 'igual' }); });
+    const L = Store.deposits.filter(d => DP.live(d) && d.day != null && d.day >= t - 120);
+    for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+      const a = L[i], b = L[j]; if (a.day !== b.day || seen.has(DUP2.pk(a, b)) || (a.outcome && b.outcome)) continue;
+      if ((a.notDup || []).includes(b.id) || (b.notDup || []).includes(a.id) || !DP.same(a, b)) continue;
+      const main = a.outcome && !b.outcome ? a : b.outcome && !a.outcome ? b : ((a.createdAt || '') <= (b.createdAt || '') ? a : b);
+      out.push({ main, dup: main === a ? b : a, why: (a.outcome || b.outcome) ? 'ya' : 'distinto' });
+    }
+    return out;
+  },
+  appts() {
+    const t = Dates.today(), by = new Map(), out = [];
+    Store.appointments.filter(a => a.kind !== 'bloqueo' && a.status !== 'Cancelada' && a.day != null && a.day >= t - 7 && CAL.mins(a.time) != null).forEach(a => { if (!by.has(a.date)) by.set(a.date, []); by.get(a.date).push(a); });
+    by.forEach(L => { for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+      const a = L[i], b = L[j]; if (!sameApptClient(a, b.first, b.last) || (a.notRep || []).includes(b.id) || (b.notRep || []).includes(a.id)) continue;
+      const sa = CAL.mins(a.time), sb = CAL.mins(b.time); if (!(sa < sb + CAL.dur(b) && sb < sa + CAL.dur(a))) continue;
+      out.push(sa <= sb ? [a, b] : [b, a]);
+    } });
+    return out.sort((x, y) => x[0].date.localeCompare(y[0].date) || CAL.mins(x[0].time) - CAL.mins(y[0].time));
+  },
+  count() { try { return DUP2.deps().length + DUP2.appts().length; } catch (e) { return 0; } },
+  WHY: { ya: 'Ya fue: uno ya se usó en el cobro y el otro quedó libre', igual: 'Mismo dinero registrado dos veces', distinto: 'Mismo día y misma clienta, con monto distinto' },
+  ap(a) { const d = apptDeposit(a), s0 = CAL.mins(a.time); return `<b>${esc(apptClient(a))}</b> · ${esc(CAL.label(s0))} – ${esc(CAL.label(s0 + CAL.dur(a)))} · ${esc(a.artistName || '')}<br><span class="mutedc" style="font-size:12.5px">${esc(a.serviceName || '')} · ${a.booksy ? 'de Booksy' : 'capturada a mano'}${d ? ' · depósito ' + money(d.amount, 1) : ' · sin depósito'} · ${esc(a.status)}</span>`; },
+  html() {
+    const D = DUP2.deps(), A = DUP2.appts(); DUP2._d = D; DUP2._a = A;
+    const box = 'border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px', lab = t => `<span class="mutedc" style="font-size:12px;font-weight:700">${t}</span><br>`;
+    const dh = D.map((p, i) => `<div style="${box}"><div style="margin-bottom:8px"><span class="tag warn">${esc(DUP2.WHY[p.why])}</span></div><div style="margin-bottom:8px">${lab('PRINCIPAL')}${DP.sum(p.main)}</div><div style="margin-bottom:10px">${lab('POSIBLE DUPLICADO')}${DP.sum(p.dup)}</div><div class="acts" style="margin:0"><button class="btn sm" data-d2nd="${i}">No es duplicado</button><button class="btn sm primary" data-d2ln="${i}">Es duplicado: vincular</button></div></div>`).join('');
+    const ah = A.map((p, i) => `<div style="${box}"><div style="margin-bottom:8px"><span class="tag warn">${esc(Dates.fmt(p[0].day, { weekday: 'short', day: 'numeric', month: 'short' }))} · citas empalmadas</span></div><div style="margin-bottom:8px">${DUP2.ap(p[0])}</div><div style="margin-bottom:10px">${DUP2.ap(p[1])}</div><div class="acts" style="margin:0"><button class="btn sm" data-d2nr="${i}">No es repetida</button><button class="btn sm" data-d2op="${esc(p[0].id)}">Abrir la 1.ª</button><button class="btn sm primary" data-d2op="${esc(p[1].id)}">Abrir la 2.ª</button></div></div>`).join('');
+    return `<section class="panel"><h2>Depósitos repetidos${D.length ? ` · ${D.length}` : ''}</h2><p class="hint">Dos depósitos de la misma clienta el mismo día, o uno que ya se usó y otro que quedó libre. Si es el mismo dinero, vincúlalos y se cuenta uno solo (no se borra nada y se puede deshacer).</p>${dh || '<p class="mutedc">No hay depósitos repetidos. ✓</p>'}</section>
+      <section class="panel"><h2>Citas repetidas${A.length ? ` · ${A.length}` : ''}</h2><p class="hint">Citas de la misma clienta que se empalman el mismo día (de la semana pasada en adelante). Abre la que sobra y cancélala; si tenía depósito, cámbialo a la que te quedas.</p>${ah || '<p class="mutedc">No hay citas repetidas. ✓</p>'}</section>
+      <h2 style="margin:22px 0 6px;font-size:18px">Cobros repetidos</h2>`;
+  },
+  async mount(root) {
+    const D = DUP2._d || [], A = DUP2._a || [];
+    $$('[data-d2nd]', root).forEach(b => b.onclick = async () => { const p = D[+b.dataset.d2nd]; if (!p) return; b.disabled = true; try { await Store.saveDeposit({ notDup: (p.main.notDup || []).concat(p.dup.id), _event: 'Se marcó que no es duplicado de otro depósito' }, p.main.id); await Store.saveDeposit({ notDup: (p.dup.notDup || []).concat(p.main.id) }, p.dup.id); UI.render(); } catch (e) { b.disabled = false; UI.toast('No se pudo guardar', true); } });
+    $$('[data-d2ln]', root).forEach(b => b.onclick = () => { const p = D[+b.dataset.d2ln]; if (p) DP.confirmLink(p.main, p.dup, () => UI.render()); });
+    $$('[data-d2nr]', root).forEach(b => b.onclick = async () => { const p = A[+b.dataset.d2nr]; if (!p) return; b.disabled = true; try { await Store.saveAppointment({ notRep: (p[0].notRep || []).concat(p[1].id) }, p[0].id); await Store.saveAppointment({ notRep: (p[1].notRep || []).concat(p[0].id) }, p[1].id); UI.render(); } catch (e) { b.disabled = false; UI.toast('No se pudo guardar', true); } });
+    $$('[data-d2op]', root).forEach(b => b.onclick = () => { const a = Store.appointments.find(x => x.id === b.dataset.d2op); if (a) apptDetail(a); });
+  },
+};
+window.DUP2 = DUP2;
+{ const H = Views.duplicados.html, M = Views.duplicados.mount;
+  Views.duplicados.html = function () { let h = H.apply(this, arguments); try { const x = DUP2.html(); h = h.replace('<h1>Cobros duplicados</h1><p>Cobros iguales (mismo día, lashista, servicio y precio, y nombre parecido) registrados más de una vez.</p>', '<h1>Duplicados</h1><p>Depósitos, citas y cobros que quedaron registrados más de una vez.</p>'); const k = h.indexOf('<div class="filters no-print"'); h = k < 0 ? x + h : h.slice(0, k) + x + h.slice(k); } catch (e) { console.warn('dup2', e); } return h; };
+  Views.duplicados.mount = function (root) { const r = M.apply(this, arguments); try { DUP2.mount(root); } catch (e) { console.warn('dup2', e); } return r; }; }
+{ const B = UI2.badge; UI2.badge = function (id) { if (id === 'duplicados') return DUP2.count(); return B.apply(this, arguments); }; }
+
 window.FM_BOOT = function () {
 /* ---------- boot ---------- */
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('tr.click')) e.target.click(); });
@@ -15066,6 +15120,7 @@ const DAYPOP = {
 };
 window.DAYPOP = DAYPOP;
 Store.connectHooks.push(db => { let first = true; return db.collection('appointments').onSnapshot(() => { if (!first) return; first = false; setTimeout(() => { try { DAYPOP.show(); } catch (e) { console.warn('daypop', e); } }, 900); }, () => {}); });
+
 UI.render();
 Store.connect();
 
