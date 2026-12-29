@@ -1025,7 +1025,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-29 17:00';
+window.FM_VERSION = '2026-12-29 17:30';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -15103,7 +15103,7 @@ window.NAW = NAW;
    ========================================================= */
 PI.canSplit = d => !!d && PI.dep() && !d.annulled && !d.outcome && !d.dupOf && d.status !== 'Rechazado' && num(d.amount) > BI.STD;
 PI.splitOpts = { saldo: 'Dejarlo de saldo para su próxima cita', propina: 'Dejarlo de propina (se sugiere al cobrar)', devuelto: 'Devolvérselo a la clienta' };
-PI.askSplit = function (d) {
+PI.askSplit = function (d, after) {
   const tot = r2(num(d.amount)), who = depClient(d);
   DP.layer(`<h3>Dividir depósito</h3><p style="margin:0 0 10px">${DP.sum(d)}</p>
     <p style="color:var(--muted);margin:0 0 12px">Elige cuánto se usa en la cita de ${esc(who)} y qué pasa con el resto. El total recibido no cambia.</p>
@@ -15120,7 +15120,7 @@ PI.askSplit = function (d) {
     $('[data-x=ok]', m).onclick = async () => {
       const u = calc(); if (!(u > 0 && u < tot)) { err.textContent = `Escribe un monto mayor a $0 y menor a ${money(tot, 1)}.`; return; }
       const md = mode(), b = $('[data-x=ok]', m); b.disabled = true; err.textContent = '';
-      try { await PI.split(d, u, md); close(); UI.close(); UI.toast(`Depósito dividido: ${money(u, 1)} en la cita y ${money(r2(tot - u), 1)} ${md === 'saldo' ? 'de saldo' : md === 'propina' ? 'de propina' : 'devueltos'}`); UI.render(); }
+      try { await PI.split(d, u, md); close(); if (after) after(u, md, r2(tot - u)); else { UI.close(); UI.render(); } UI.toast(`Depósito dividido: ${money(u, 1)} en la cita y ${money(r2(tot - u), 1)} ${md === 'saldo' ? 'de saldo' : md === 'propina' ? 'de propina' : 'devueltos'}`); }
       catch (e) { b.disabled = false; err.textContent = 'No se pudo dividir: ' + (e.message || e.code || 'error'); }
     };
   }, 560);
@@ -15147,6 +15147,19 @@ PI.split = async function (d, used, mode) {
 };
 { const D0 = PI.depDetail; PI.depDetail = function (d) { D0.apply(this, arguments); try { if (!PI.canSplit(d)) return; const m = $('.modal'), acts = m && $('.acts', m); if (!m || !acts) return; const c = $('[data-x=c]', m), b = document.createElement('button'); b.className = 'btn'; b.dataset.pi = 'dividir'; b.textContent = 'Dividir…'; acts.insertBefore(b, c || null); b.onclick = () => PI.askSplit(d); } catch (e) { console.warn('split', e); } }; }
 { const P0 = DP.pairs; DP.pairs = function () { return P0.apply(this, arguments).filter(p => !(p.main.splitGroup && p.main.splitGroup === p.dup.splitGroup)); }; }   /* las partes de un depósito dividido no son duplicados */
+
+/* ---------- cobro: usar solo una parte del depósito (sale en el formulario de cobro, p. ej. desde la Agenda) ---------- */
+{ const B0 = depositBlockHtml; depositBlockHtml = function (f) { let h = B0.apply(this, arguments);
+    try { const d = f.depositId && f.depositId !== '__new' ? Store.deposits.find(x => x.id === f.depositId) : null;
+      if (d && PI.canSplit(d) && h.includes('<div data-dnew')) h = h.replace('<div data-dnew', `<div style="margin:6px 0 4px"><button type="button" class="btn" data-dsplit>Usar solo una parte de este depósito…</button><span class="mutedc" style="font-size:12px;display:block;margin-top:4px">El resto queda de saldo, de propina o se devuelve a la clienta.</span></div><div data-dnew`);
+    } catch (e) { console.warn('dsplit', e); }
+    return h; }; }
+{ const M0 = Views.nueva.mount; Views.nueva.mount = function (root) { M0.apply(this, arguments);
+    const form = $('[data-form]', root), f = this.form; if (!form || !f) return;
+    form.addEventListener('click', e => { const b = e.target.closest('[data-dsplit]'); if (!b) return; e.preventDefault();
+      const d = f.depositId ? Store.deposits.find(x => x.id === f.depositId) : null; if (!d || !PI.canSplit(d)) { UI.toast('Este depósito ya no se puede dividir.', true); return; }
+      PI.askSplit(d, (used, mode, rest) => { if (mode === 'propina' && !num(f.tip)) { f.tip = rest; f._bkTip = rest; } UI.formDirty = true; UI.render(); }); });
+  }; }
 
 window.FM_BOOT = function () {
 /* ---------- boot ---------- */
