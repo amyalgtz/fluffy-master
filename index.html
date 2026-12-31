@@ -11,9 +11,6 @@
 <meta name="apple-mobile-web-app-title" content="Fluffy Master">
 <meta name="theme-color" content="#FFFFFF">
 <script src="vendor/supabase-2.117.1.js"></script>
-<script src="vendor/xlsx-0.18.5.full.min.js"></script>
-<script src="vendor/jspdf-2.5.1.umd.min.js"></script>
-<script src="vendor/jspdf-autotable-3.8.2.min.js"></script>
 <script src="config.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,500;1,9..144,600&family=Caveat:wght@500;600&display=swap">
@@ -1025,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-29 17:30';
+window.FM_VERSION = '2026-12-31 14:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -1096,14 +1093,47 @@ window.claude = {
   },
 };
 
+/* Las librerías de Excel y PDF solo se usan al exportar: se bajan justo después de abrir, sin frenar el arranque. */
+const LazyLibs = { p: null, load() {
+  if (this.p) return this.p;
+  const add = src => new Promise(res => { const el = document.createElement('script'); el.src = src; el.onload = el.onerror = () => res(); document.head.appendChild(el); });
+  return this.p = Promise.all([add('vendor/xlsx-0.18.5.full.min.js'), add('vendor/jspdf-2.5.1.umd.min.js').then(() => add('vendor/jspdf-autotable-3.8.2.min.js'))]);
+} };
+/* Caché del histórico (la parte más pesada de la carga) en este navegador: se vuelve a bajar solo si cambió. Es por usuario y se borra al cerrar sesión. */
+const HC = {
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('fm-cache', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async get(k) { const db = await this.open(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  async set(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+  clear() { try { indexedDB.deleteDatabase('fm-cache'); } catch (e) {} },
+};
+
 /* ---------- carga inicial ---------- */
 async function loadAll() {
-  const parts = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await FM.sb.from('docs').select('collection,id,data,updated_at').range(from, from + 999).order('collection').order('id');
-    if (error) throw sbError(error);
-    parts.push(...data); if (data.length < 1000) break;
+  const sel = 'collection,id,data,updated_at', T = () => FM.sb.from('docs');
+  const rest = q => q.neq('collection', 'historico').order('collection').order('id');
+  const email = ((FM.session && FM.session.user && FM.session.user.email) || '').toLowerCase();
+  // 1) en paralelo: la lista (ligera) de partes del histórico y la primera tanda del resto de los datos
+  const [hs, f] = await Promise.all([T().select('id,updated_at').eq('collection', 'historico').order('id'), rest(T().select(sel, { count: 'exact' })).range(0, 999)]);
+  if (hs.error) throw sbError(hs.error); if (f.error) throw sbError(f.error);
+  const parts = f.data.slice();
+  // 2) las demás tandas del resto de los datos, todas a la vez
+  if (f.count != null && f.count > 1000) {
+    const rs = await Promise.all(Array.from({ length: Math.ceil(f.count / 1000) - 1 }, (_, i) => rest(T().select(sel)).range((i + 1) * 1000, (i + 1) * 1000 + 999)));
+    rs.forEach(r => { if (r.error) throw sbError(r.error); parts.push(...r.data); });
+  } else if (f.count == null && f.data.length === 1000) {
+    for (let from = 1000; ; from += 1000) { const { data, error } = await rest(T().select(sel)).range(from, from + 999); if (error) throw sbError(error); parts.push(...data); if (data.length < 1000) break; }
   }
+  // 3) histórico: del caché si no cambió; si cambió, se baja en grupos paralelos
+  const sig = hs.data.map(r => r.id + '@' + r.updated_at).join('|'); let hist = null;
+  try { const c = await HC.get('historico'); if (sig && c && c.email === email && c.sig === sig && Array.isArray(c.rows) && c.rows.length === hs.data.length) hist = c.rows; } catch (e) {}
+  if (!hist) {
+    const ids = hs.data.map(r => r.id), groups = []; for (let i = 0; i < ids.length; i += 4) groups.push(ids.slice(i, i + 4));
+    const hr = await Promise.all(groups.map(g => T().select(sel).eq('collection', 'historico').in('id', g)));
+    hr.forEach(r => { if (r.error) throw sbError(r.error); });
+    hist = hr.flatMap(r => r.data).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    if (sig && hist.length === hs.data.length) HC.set('historico', { email, sig, rows: hist }).catch(() => {});
+  }
+  parts.push(...hist);
   FM.cache.clear();
   parts.forEach(r => colMap(r.collection).set(r.id, r.data));
   FM.mark = parts.reduce((m, r) => r.updated_at && r.updated_at > m ? r.updated_at : m, FM.mark || '');
@@ -1251,7 +1281,7 @@ async function start() {
   if (!DATA) return setupScreen();
   gateOff();
   FM.lastSync = new Date(Date.now() - 2000).toISOString();
-  if (!booted) { booted = true; listenRealtime(); window.FM_BOOT(); }
+  if (!booted) { booted = true; listenRealtime(); window.FM_BOOT(); setTimeout(() => LazyLibs.load(), 600); }
   else UI.render();
 }
 document.addEventListener('DOMContentLoaded', () => {
@@ -1260,7 +1290,7 @@ document.addEventListener('DOMContentLoaded', () => {
   FM.sb = window.supabase.createClient(cfg.url, cfg.anonKey);
   FM.sb.auth.onAuthStateChange((ev, session) => {
     if (ev === 'PASSWORD_RECOVERY') return newPasswordScreen();
-    if (ev === 'SIGNED_OUT') { FM.session = null; FM.member = null; location.reload(); return; }
+    if (ev === 'SIGNED_OUT') { FM.session = null; FM.member = null; HC.clear(); location.reload(); return; }
     if (ev === 'SIGNED_IN' && !booted) start();
   });
   start();
