@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-31 15:00';
+window.FM_VERSION = '2026-12-31 16:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -1277,7 +1277,10 @@ function setupScreen() {
 
 /* ---------- arranque ---------- */
 let booted = false;
-async function start() {
+/* Si start() se llama otra vez mientras ya está cargando (la sesión avisa SIGNED_IN justo al abrir), se comparte la misma carga en vez de bajar todos los datos dos veces. */
+let _starting = null;
+function start() { return _starting || (_starting = startImpl().finally(() => { _starting = null; })); }
+async function startImpl() {
   const { data: { session } } = await FM.sb.auth.getSession(); FM.session = session; TM.mark('Sesión');
   if (!session) return loginScreen();
   const { data: m } = await FM.sb.from('members').select('*').eq('email', session.user.email.toLowerCase()).maybeSingle();
@@ -8316,10 +8319,10 @@ Views.config.mount = function (root) {
 { const H0 = Views.config.html, M0 = Views.config.mount;
   Views.config.html = function () {
     const m = TM.m, rows = m.map(([n, t], i) => `<tr><td>${esc(n)}</td><td style="text-align:right">${(t / 1000).toFixed(2)} s</td><td style="text-align:right;color:var(--muted)">${i ? '+' + ((t - m[i - 1][1]) / 1000).toFixed(2) + ' s' : ''}</td></tr>`).join('');
-    return H0.call(this) + `<section class="panel"><h2>Velocidad de apertura</h2><p class="hint">Tiempos de la última vez que abrió la app en este dispositivo (contados desde que se pidió la página). Mándame una captura de esta tabla y la prueba del servidor.</p>
+    const base = H0.call(this); return `<section class="panel"><h2>Velocidad de apertura</h2><p class="hint">Tiempos de la última vez que abrió la app en este dispositivo (contados desde que se pidió la página). Mándame una captura de esta tabla y la prueba del servidor.</p>
       ${rows ? `<table class="tbl"><thead><tr><th>Etapa</th><th style="text-align:right">Acumulado</th><th style="text-align:right">Tardó</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">Aún no hay tiempos guardados.</p>'}
       <p class="hint" style="margin-top:8px">Versión: <b>${esc(window.FM_VERSION || '')}</b> · Conexión: <b>${esc((navigator.connection && navigator.connection.effectiveType) || '—')}</b></p>
-      <div class="chips"><button class="btn sm primary" data-speed>Probar velocidad del servidor</button></div><div data-speedout style="margin-top:10px"></div></section>`;
+      <div class="chips"><button class="btn sm primary" data-speed>Probar velocidad del servidor</button></div><div data-speedout style="margin-top:10px"></div></section>` + base;
   };
   Views.config.mount = function (root) {
     M0.call(this, root);
