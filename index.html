@@ -1022,7 +1022,7 @@ table.stk td:not([data-l])::before,table.stk td[data-l=""]::before{display:none}
 <div id="overlay"></div>
 <div id="gate" style="display:none"></div>
 <script>
-window.FM_VERSION = '2026-12-31 14:00';
+window.FM_VERSION = '2026-12-31 15:00';
 /* =========================================================
    VERSIÓN WEB (Supabase) — reemplaza el almacenamiento de Claude por Supabase:
    - login por persona (correo y contraseña) y roles en la tabla members
@@ -1031,6 +1031,8 @@ window.FM_VERSION = '2026-12-31 14:00';
    La app usa la misma interfaz window.claude que en Claude, así que el resto del código no cambia.
    ========================================================= */
 var DATA = null, PERF = null;
+/* Tiempos de apertura (se ven en Configuración → Diagnóstico → Velocidad de apertura). */
+const TM = { on: true, m: [], note: '', mark(n) { if (this.on) this.m.push([n, Math.round(performance.now())]); } };
 const FM = { sb: null, session: null, member: null, cache: new Map(), subs: new Set(), ready: false };
 const ROLE_LABEL = { admin: 'Administración', editor: 'Edición', recepcion: 'Recepción', lectura: 'Solo lectura' };
 const WRITE_ROLES = ['admin', 'editor', 'recepcion'];
@@ -1115,6 +1117,7 @@ async function loadAll() {
   // 1) en paralelo: la lista (ligera) de partes del histórico y la primera tanda del resto de los datos
   const [hs, f] = await Promise.all([T().select('id,updated_at').eq('collection', 'historico').order('id'), rest(T().select(sel, { count: 'exact' })).range(0, 999)]);
   if (hs.error) throw sbError(hs.error); if (f.error) throw sbError(f.error);
+  TM.mark('Datos: primera tanda');
   const parts = f.data.slice();
   // 2) las demás tandas del resto de los datos, todas a la vez
   if (f.count != null && f.count > 1000) {
@@ -1123,9 +1126,10 @@ async function loadAll() {
   } else if (f.count == null && f.data.length === 1000) {
     for (let from = 1000; ; from += 1000) { const { data, error } = await rest(T().select(sel)).range(from, from + 999); if (error) throw sbError(error); parts.push(...data); if (data.length < 1000) break; }
   }
+  TM.mark(`Datos: resto (${f.count != null ? f.count : parts.length} documentos)`);
   // 3) histórico: del caché si no cambió; si cambió, se baja en grupos paralelos
   const sig = hs.data.map(r => r.id + '@' + r.updated_at).join('|'); let hist = null;
-  try { const c = await HC.get('historico'); if (sig && c && c.email === email && c.sig === sig && Array.isArray(c.rows) && c.rows.length === hs.data.length) hist = c.rows; } catch (e) {}
+  try { const c = await HC.get('historico'); if (sig && c && c.email === email && c.sig === sig && Array.isArray(c.rows) && c.rows.length === hs.data.length) hist = c.rows; TM.hCache = !!hist; } catch (e) {}
   if (!hist) {
     const ids = hs.data.map(r => r.id), groups = []; for (let i = 0; i < ids.length; i += 4) groups.push(ids.slice(i, i + 4));
     const hr = await Promise.all(groups.map(g => T().select(sel).eq('collection', 'historico').in('id', g)));
@@ -1133,6 +1137,8 @@ async function loadAll() {
     hist = hr.flatMap(r => r.data).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     if (sig && hist.length === hs.data.length) HC.set('historico', { email, sig, rows: hist }).catch(() => {});
   }
+  const hKB = Math.round(hist.reduce((a, r) => a + ((r.data && r.data.text) || '').length, 0) / 1024);
+  TM.mark(`Histórico ${TM.hCache ? 'del caché' : 'descargado'} (${hKB} KB)`);
   parts.push(...hist);
   FM.cache.clear();
   parts.forEach(r => colMap(r.collection).set(r.id, r.data));
@@ -1140,6 +1146,7 @@ async function loadAll() {
   FM.syncedAt = new Date(); FM.online = true;
   const h = [...colMap('historico')].sort((a, b) => a[0].localeCompare(b[0])).map(([, d]) => d.text || '').join('');
   if (h) { const x = JSON.parse(h); DATA = x.DATA; PERF = x.PERF; }
+  TM.mark('Histórico leído');
 }
 /* Respaldo de la sincronización en vivo: cada 30 s, al volver a la app y con el botón Actualizar,
    se piden los cambios recientes, así todas las pantallas (recepción y administración) cuadran. */
@@ -1271,20 +1278,21 @@ function setupScreen() {
 /* ---------- arranque ---------- */
 let booted = false;
 async function start() {
-  const { data: { session } } = await FM.sb.auth.getSession(); FM.session = session;
+  const { data: { session } } = await FM.sb.auth.getSession(); FM.session = session; TM.mark('Sesión');
   if (!session) return loginScreen();
   const { data: m } = await FM.sb.from('members').select('*').eq('email', session.user.email.toLowerCase()).maybeSingle();
   if (!m || m.active === false) { FM.member = null; return noAccessScreen(); }
-  FM.member = m;
+  FM.member = m; TM.mark('Permisos del usuario');
   gate('<p class="loading">Cargando datos…</p>');
   try { await loadAll(); } catch (e) { gate(`<p>No se pudieron cargar los datos: ${esc(e.message)}</p>`); return; }
   if (!DATA) return setupScreen();
   gateOff();
   FM.lastSync = new Date(Date.now() - 2000).toISOString();
-  if (!booted) { booted = true; listenRealtime(); window.FM_BOOT(); setTimeout(() => LazyLibs.load(), 600); }
+  if (!booted) { booted = true; listenRealtime(); window.FM_BOOT(); TM.mark('Pantallas armadas (app lista)'); TM.on = false; setTimeout(() => LazyLibs.load(), 600); }
   else UI.render();
 }
 document.addEventListener('DOMContentLoaded', () => {
+  TM.mark('Página descargada y lista');
   const cfg = window.FM_CONFIG || {};
   if (!cfg.url || !cfg.anonKey || /TU-PROYECTO|PEGA/.test(cfg.url + cfg.anonKey)) { gate('<h1 style="font-size:22px">Falta configurar Supabase</h1><p>Edita el archivo <b>config.js</b> con la Project URL y la Publishable key de tu proyecto (ver README).</p>'); return; }
   FM.sb = window.supabase.createClient(cfg.url, cfg.anonKey);
@@ -8304,6 +8312,35 @@ Views.config.mount = function (root) {
   };
 };
 
+/* Velocidad de apertura: tiempos de la última vez que abrió la app + prueba del servidor. */
+{ const H0 = Views.config.html, M0 = Views.config.mount;
+  Views.config.html = function () {
+    const m = TM.m, rows = m.map(([n, t], i) => `<tr><td>${esc(n)}</td><td style="text-align:right">${(t / 1000).toFixed(2)} s</td><td style="text-align:right;color:var(--muted)">${i ? '+' + ((t - m[i - 1][1]) / 1000).toFixed(2) + ' s' : ''}</td></tr>`).join('');
+    return H0.call(this) + `<section class="panel"><h2>Velocidad de apertura</h2><p class="hint">Tiempos de la última vez que abrió la app en este dispositivo (contados desde que se pidió la página). Mándame una captura de esta tabla y la prueba del servidor.</p>
+      ${rows ? `<table class="tbl"><thead><tr><th>Etapa</th><th style="text-align:right">Acumulado</th><th style="text-align:right">Tardó</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="hint">Aún no hay tiempos guardados.</p>'}
+      <p class="hint" style="margin-top:8px">Versión: <b>${esc(window.FM_VERSION || '')}</b> · Conexión: <b>${esc((navigator.connection && navigator.connection.effectiveType) || '—')}</b></p>
+      <div class="chips"><button class="btn sm primary" data-speed>Probar velocidad del servidor</button></div><div data-speedout style="margin-top:10px"></div></section>`;
+  };
+  Views.config.mount = function (root) {
+    M0.call(this, root);
+    const b = $('[data-speed]', root); if (!b) return;
+    b.onclick = async () => {
+      const out = $('[data-speedout]', root); b.disabled = true; out.innerHTML = '<div class="loading">Midiendo…</div>'; const res = [];
+      const time = async (n, fn) => { const t = performance.now(); try { await fn(); res.push([n, Math.round(performance.now() - t)]); } catch (e) { res.push([n + ' (falló)', Math.round(performance.now() - t)]); } };
+      try {
+        for (let i = 1; i <= 3; i++) await time(`Consulta pequeña #${i}`, () => FM.sb.from('members').select('email').limit(1));
+        await time('Una tanda de 1000 documentos', () => FM.sb.from('docs').select('collection,id,data,updated_at').neq('collection', 'historico').order('collection').order('id').range(0, 999));
+        await time('Lista de partes del histórico', () => FM.sb.from('docs').select('id,updated_at').eq('collection', 'historico'));
+        await time('Todo el histórico (sin caché)', () => FM.sb.from('docs').select('collection,id,data,updated_at').eq('collection', 'historico').order('id'));
+        const hs = [...colMap('historico')].reduce((a, [, d]) => a + ((d && d.text) || '').length, 0), cols = []; FM.cache.forEach((mm, c) => { if (c !== 'historico') cols.push([c, mm.size]); }); cols.sort((x, y) => y[1] - x[1]);
+        out.innerHTML = table([{ label: 'Prueba' }, { label: 'Milisegundos', r: 1 }], res.map(([n, ms]) => [n, ms]))
+          + `<p class="hint" style="margin-top:8px">Histórico: <b>${Math.round(hs / 1024)} KB</b> · Documentos en este dispositivo: <b>${cols.reduce((a, c) => a + c[1], 0)}</b> (${cols.slice(0, 6).map(c => esc(c[0]) + ' ' + c[1]).join(', ')})</p>`;
+      } catch (e) { out.innerHTML = `<div class="banner">No se pudo medir: ${esc(e.message || '')}</div>`; }
+      b.disabled = false;
+    };
+  };
+}
+
 /* Insumos → Link para lashistas (solo administración): link para compartir y claves de cada lashista. */
 const _insHtmlL = Views.insumos.html, _insMountL = Views.insumos.mount;
 const linkUrl = () => location.origin + location.pathname.replace(/[^/]*$/, '') + 'solicitud.html';
@@ -11676,7 +11713,7 @@ const Rd = {
       { key: 'real', label: 'Ventas', r: 1, type: 'money0', get: r => r.real },
       { key: 'ratio', label: 'Cumplimiento', type: 'pct', get: r => r.ratio, html: r => Rd.pill(r) },
       { key: 'ind', label: 'Indicadores', get: r => Rd.count(r) + '/3', html: r => `<span class="rd-ind">${Rd.count(r)}/3</span>` },
-      { key: 'inc', label: 'Incentivo', get: r => Rd.weekInc(r).label, html: r => { const w = Rd.weekInc(r); return w.k ? `<span class="rd-inc ${w.k}" title="${esc(w.t)}">${w.label}</span>` : '<span class="mutedc">—</span>'; } },
+      { key: 'inc', label: 'Incentivo', get: r => Rd.weekInc(r).label, html: r => { const w = Rd.weekInc(r); return w.k ? `<span class="rd-inc ${w.k}" title="${esc(w.t)}">${w.label}</span>` : '<span class="mutedc rd-incph">—</span>'; } },
       { key: 'diff', label: 'Diferencia', r: 1, type: 'money0', get: r => r.diff, html: r => r.diff == null ? '—' : `<span class="${r.diff >= 0 ? 'okc' : 'neg'}">${r.diff >= 0 ? '+' : '−'}${money(Math.abs(r.diff))}</span>` },
       ...CHECKS.map(([k, l]) => ({ key: k, label: l, get: r => lab(r[k]), html: r => `<button class="ckbtn" data-ck="${r._key}|${k}" ${ro ? 'disabled' : ''} aria-label="${esc(l)} de ${esc(r._name)}">${checkMark(r[k])}</button>` })),
     ];
@@ -14044,6 +14081,8 @@ const UX = {
 .btn:active:not(:disabled),.chip:active{transform:translateY(1px)}
 .btn:focus-visible,.chip:focus-visible,.page input:focus-visible,.page select:focus-visible,.page textarea:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #view>.page{animation:uxIn .18s ease}
+#view.nofade>.page{animation:none}
+td .rd-inc,td .rd-incph{display:inline-block;min-width:80px;text-align:center;box-sizing:border-box}td .rd-inc{padding:2px 8px;font-size:12px}
 @keyframes uxIn{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){#view>.page{animation:none}.btn,.chip,tr.click{transition:none}}
 /* ---- una sola acción principal por pantalla: las repetidas en filas van en contorno ---- */
@@ -15190,6 +15229,32 @@ PI.split = async function (d, used, mode) {
       const d = f.depositId ? Store.deposits.find(x => x.id === f.depositId) : null; if (!d || !PI.canSplit(d)) { UI.toast('Este depósito ya no se puede dividir.', true); return; }
       PI.askSplit(d, (used, mode, rest) => { if (mode === 'propina' && !num(f.tip)) { f.tip = rest; f._bkTip = rest; } UI.formDirty = true; UI.render(); }); });
   }; }
+
+/* ---------- redibujado suave: al actualizar la MISMA pantalla (guardar, check, cambio de otra persona) no se repite el
+   desvanecido de entrada y se conserva el scroll (vertical y de las tablas). Al cambiar de pantalla todo sigue igual. ---------- */
+{ const R0 = UI.render; let last = null;
+  UI.render = function () {
+    const view = document.getElementById('view'), same = !!(view && view.firstElementChild && last === UI.route);
+    const keep = [];
+    if (same) {
+      for (let el = view; el; el = el.parentElement) if (el.scrollTop || el.scrollLeft) keep.push([el, el.scrollTop, el.scrollLeft]);
+      const inner = [...view.querySelectorAll('*')].map((e, i) => (e.scrollLeft || e.scrollTop) ? [i, e.scrollTop, e.scrollLeft] : null).filter(Boolean);
+      keep.inner = inner; keep.n = view.querySelectorAll('*').length;
+    }
+    const wx = window.scrollX, wy = window.scrollY;
+    if (view) view.classList.toggle('nofade', same);
+    let r; try { r = R0.apply(this, arguments); } finally { last = UI.route; }
+    if (same) {
+      const back = () => {
+        keep.forEach(([el, t, l]) => { el.scrollTop = t; el.scrollLeft = l; });
+        if (view && keep.inner && view.querySelectorAll('*').length === keep.n) { const all = view.querySelectorAll('*'); keep.inner.forEach(([i, t, l]) => { const e = all[i]; if (e) { e.scrollTop = t; e.scrollLeft = l; } }); }
+        if (window.scrollY !== wy || window.scrollX !== wx) window.scrollTo(wx, wy);
+      };
+      back(); requestAnimationFrame(back);
+    }
+    return r;
+  };
+}
 
 window.FM_BOOT = function () {
 /* ---------- boot ---------- */
